@@ -1,0 +1,35 @@
+name: Stage npm
+
+# Stages the npm tarballs attached to a release again, without rebuilding them:
+# for when the release went out and only its npm step failed.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, such as v1.5.0
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  stage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - name: Download the tarballs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "*.tgz" --dir dist-npm
+      - name: Stage npm tarballs for review
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          # "./" matters: npm reads "dist-npm/x.tgz" as a GitHub repository.
+          for pkg in ./dist-npm/*.tgz; do
+            npx --yes --package=npm@11.15.0 -- npm stage publish "$pkg" --access public --ignore-scripts
+          done

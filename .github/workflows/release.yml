@@ -92,6 +92,6 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          for pkg in dist-npm/*.tgz; do
+          for pkg in ./dist-npm/*.tgz; do
             npx --yes --package=npm@11.15.0 -- npm stage publish "$pkg" --access public --ignore-scripts
           done
