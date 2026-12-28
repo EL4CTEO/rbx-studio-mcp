@@ -12,7 +12,9 @@
 
 use super::rpc::{Bridge, ClientAbout, POLL_HOLD_MS, sse_frame};
 use super::{anyhow_like, console};
-use crate::protocol::{CLIENT_HEADER, CommandResult, PEER_HEADER, PROTOCOL_VERSION, parse_identity};
+use crate::protocol::{
+    CLIENT_HEADER, CommandResult, PEER_HEADER, PROTOCOL_VERSION, parse_identity,
+};
 use axum::body::{Body, Bytes};
 use axum::extract::{Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -55,7 +57,10 @@ struct App {
 }
 
 /// Binds the port, or returns None when it is taken. Binding is the whole test.
-pub async fn claim_port(port: u16, seed: Option<Arc<Bridge>>) -> anyhow_like::Result<Option<Claimed>> {
+pub async fn claim_port(
+    port: u16,
+    seed: Option<Arc<Bridge>>,
+) -> anyhow_like::Result<Option<Claimed>> {
     let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(listener) => listener,
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => return Ok(None),
@@ -66,22 +71,34 @@ pub async fn claim_port(port: u16, seed: Option<Arc<Bridge>>) -> anyhow_like::Re
     let bridge = seed.unwrap_or_else(Bridge::new);
     announce_clients(&bridge);
 
-    let app = App { bridge: bridge.clone(), port };
+    let app = App {
+        bridge: bridge.clone(),
+        port,
+    };
     let router = axum::Router::new().fallback(handle).with_state(app);
-    let serve = tokio::spawn(async move {
-        let listener = NoDelay(listener);
-        let _ = axum::serve(listener, router).await;
-    });
+    // The plugin calls `localhost`, which resolves to ::1 first: without a listener there
+    // every request waits 200 ms before falling back to IPv4. Optional, as IPv6 may be off.
+    let v6 = tokio::net::TcpListener::bind(("::1", port)).await.ok();
+    let mut tasks: Vec<JoinHandle<()>> = [Some(listener), v6]
+        .into_iter()
+        .flatten()
+        .map(|listener| {
+            let router = router.clone();
+            tokio::spawn(async move {
+                let _ = axum::serve(NoDelay(listener), router).await;
+            })
+        })
+        .collect();
     let reaper_bridge = bridge.clone();
-    let reaper = tokio::spawn(async move {
+    tasks.push(tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         tick.tick().await;
         loop {
             tick.tick().await;
             reaper_bridge.reap_stale();
         }
-    });
-    Ok(Some(Claimed { bridge, tasks: vec![serve, reaper] }))
+    }));
+    Ok(Some(Claimed { bridge, tasks }))
 }
 
 /// No Nagle on the command channel: every frame is small and urgent.
@@ -134,9 +151,13 @@ fn send(status: StatusCode, body: &Value) -> Response {
 
 /// Whether the Host header names this loopback server: the check that ends DNS rebinding.
 fn host_is_loopback(headers: &HeaderMap, port: u16) -> bool {
-    let Some(host) = headers.get(header::HOST) else { return true };
+    let Some(host) = headers.get(header::HOST) else {
+        return true;
+    };
     let value = host.to_str().unwrap_or("").to_ascii_lowercase();
-    ["127.0.0.1", "localhost", "[::1]"].iter().any(|name| value == format!("{name}:{port}"))
+    ["127.0.0.1", "localhost", "[::1]"]
+        .iter()
+        .any(|name| value == format!("{name}:{port}"))
 }
 
 fn query(req: &Request) -> HashMap<String, String> {
@@ -161,7 +182,10 @@ fn decode(s: &str) -> String {
         match bytes[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < bytes.len() => {
-                match u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                match u8::from_str_radix(
+                    std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("zz"),
+                    16,
+                ) {
                     Ok(b) => {
                         out.push(b);
                         i += 2;
@@ -186,7 +210,9 @@ fn peer_id(headers: &HeaderMap) -> String {
 }
 
 async fn read_body(body: Body) -> Result<Bytes, String> {
-    axum::body::to_bytes(body, MAX_BODY_BYTES).await.map_err(|_| "request body too large".to_string())
+    axum::body::to_bytes(body, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| "request body too large".to_string())
 }
 
 fn parse<T: serde::de::DeserializeOwned + Default>(bytes: &[u8]) -> T {
@@ -196,13 +222,22 @@ fn parse<T: serde::de::DeserializeOwned + Default>(bytes: &[u8]) -> T {
 async fn handle(State(app): State<App>, req: Request) -> Response {
     let headers = req.headers().clone();
     if !host_is_loopback(&headers, app.port) {
-        return send(StatusCode::FORBIDDEN, &json!({ "error": "host not allowed" }));
+        return send(
+            StatusCode::FORBIDDEN,
+            &json!({ "error": "host not allowed" }),
+        );
     }
     if headers.contains_key(header::ORIGIN) {
-        return send(StatusCode::FORBIDDEN, &json!({ "error": "origin not allowed" }));
+        return send(
+            StatusCode::FORBIDDEN,
+            &json!({ "error": "origin not allowed" }),
+        );
     }
     if !headers.contains_key(CLIENT_HEADER) {
-        return send(StatusCode::FORBIDDEN, &json!({ "error": format!("missing {CLIENT_HEADER} header") }));
+        return send(
+            StatusCode::FORBIDDEN,
+            &json!({ "error": format!("missing {CLIENT_HEADER} header") }),
+        );
     }
     let q = query(&req);
     let method = req.method().clone();
@@ -370,11 +405,22 @@ fn events(bridge: Arc<Bridge>, identity: crate::protocol::StudioIdentity) -> Res
         }
     });
 
-    let body = Body::from_stream(EventStream { rx, bridge, studio_id, stream_id });
+    let body = Body::from_stream(EventStream {
+        rx,
+        bridge,
+        studio_id,
+        stream_id,
+    });
     let mut response = Response::new(body);
     let h = response.headers_mut();
-    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache, no-transform"));
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
     h.insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
     h.insert("x-accel-buffering", HeaderValue::from_static("no"));
     response
@@ -382,7 +428,10 @@ fn events(bridge: Arc<Bridge>, identity: crate::protocol::StudioIdentity) -> Res
 
 async fn poll(bridge: Arc<Bridge>, studio_id: String) -> Response {
     if studio_id.is_empty() || !bridge.has(&studio_id) {
-        return send(StatusCode::CONFLICT, &json!({ "error": "unknown studioId", "reconnect": true }));
+        return send(
+            StatusCode::CONFLICT,
+            &json!({ "error": "unknown studioId", "reconnect": true }),
+        );
     }
     // If the plugin hangs up while parked, hyper drops this future; a command
     // already taken is put back by the guard rather than lost.
@@ -399,7 +448,11 @@ async fn poll(bridge: Arc<Bridge>, studio_id: String) -> Response {
         }
     }
     let command = bridge.wait_for_command(&studio_id).await;
-    let mut guard = Requeue { bridge: bridge.clone(), studio_id, command };
+    let mut guard = Requeue {
+        bridge: bridge.clone(),
+        studio_id,
+        command,
+    };
     let clients = bridge.client_count();
     let list = bridge.client_list();
     let body = match guard.command.take() {
@@ -409,7 +462,10 @@ async fn poll(bridge: Arc<Bridge>, studio_id: String) -> Response {
     send(StatusCode::OK, &body)
 }
 
-fn target_of(bridge: &Bridge, q: &HashMap<String, String>) -> Option<crate::protocol::StudioSession> {
+fn target_of(
+    bridge: &Bridge,
+    q: &HashMap<String, String>,
+) -> Option<crate::protocol::StudioSession> {
     let studios = bridge.list();
     match q.get("studioId") {
         Some(id) if !id.is_empty() => studios.into_iter().find(|s| &s.identity.studio_id == id),
@@ -419,23 +475,37 @@ fn target_of(bridge: &Bridge, q: &HashMap<String, String>) -> Option<crate::prot
 
 /// Times sequential round trips so the transport claim can be checked.
 async fn latency(bridge: Arc<Bridge>, q: &HashMap<String, String>) -> Response {
-    let count = q.get("count").and_then(|c| c.parse::<f64>().ok()).filter(|c| c.is_finite()).map(|c| c.trunc().clamp(1.0, 500.0) as usize).unwrap_or(50);
+    let count = q
+        .get("count")
+        .and_then(|c| c.parse::<f64>().ok())
+        .filter(|c| c.is_finite())
+        .map(|c| c.trunc().clamp(1.0, 500.0) as usize)
+        .unwrap_or(50);
     let Some(target) = target_of(&bridge, q) else {
         let error = if bridge.list().is_empty() {
             "No Studio is connected. Open Studio with the plugin installed.".to_string()
         } else {
-            format!("No connected Studio has id {}.", q.get("studioId").cloned().unwrap_or_default())
+            format!(
+                "No connected Studio has id {}.",
+                q.get("studioId").cloned().unwrap_or_default()
+            )
         };
         return send(StatusCode::CONFLICT, &json!({ "error": error }));
     };
     let id = target.identity.studio_id.clone();
-    if let Err(e) = bridge.call("studio.ping", json!({}), INTERNAL_CLIENT, Some(&id), None).await {
+    if let Err(e) = bridge
+        .call("studio.ping", json!({}), INTERNAL_CLIENT, Some(&id), None)
+        .await
+    {
         return send(StatusCode::BAD_REQUEST, &json!({ "error": e.message }));
     }
     let mut samples = Vec::with_capacity(count);
     for _ in 0..count {
         let started = Instant::now();
-        if let Err(e) = bridge.call("studio.ping", json!({}), INTERNAL_CLIENT, Some(&id), None).await {
+        if let Err(e) = bridge
+            .call("studio.ping", json!({}), INTERNAL_CLIENT, Some(&id), None)
+            .await
+        {
             return send(StatusCode::BAD_REQUEST, &json!({ "error": e.message }));
         }
         samples.push(started.elapsed().as_secs_f64() * 1000.0);
@@ -462,12 +532,27 @@ async fn latency(bridge: Arc<Bridge>, q: &HashMap<String, String>) -> Response {
 async fn transport(bridge: Arc<Bridge>, q: &HashMap<String, String>) -> Response {
     let mode = q.get("mode").map(String::as_str).unwrap_or("");
     if mode != "sse" && mode != "poll" {
-        return send(StatusCode::BAD_REQUEST, &json!({ "error": "mode must be \"sse\" or \"poll\"" }));
+        return send(
+            StatusCode::BAD_REQUEST,
+            &json!({ "error": "mode must be \"sse\" or \"poll\"" }),
+        );
     }
     let Some(target) = target_of(&bridge, q) else {
-        return send(StatusCode::CONFLICT, &json!({ "error": "No Studio is connected." }));
+        return send(
+            StatusCode::CONFLICT,
+            &json!({ "error": "No Studio is connected." }),
+        );
     };
-    match bridge.call("studio.transport", json!({ "mode": mode }), INTERNAL_CLIENT, Some(&target.identity.studio_id), None).await {
+    match bridge
+        .call(
+            "studio.transport",
+            json!({ "mode": mode }),
+            INTERNAL_CLIENT,
+            Some(&target.identity.studio_id),
+            None,
+        )
+        .await
+    {
         Ok(result) => send(StatusCode::OK, &result),
         Err(e) => send(StatusCode::BAD_REQUEST, &json!({ "error": e.message })),
     }
@@ -484,7 +569,10 @@ static LIBMP: LazyLock<Bytes> = LazyLock::new(|| {
 /// Roblox's LibMP (MIT), for the plugin's MicroProfiler reader.
 fn libmp() -> Response {
     if LIBMP.is_empty() {
-        return send(StatusCode::NOT_FOUND, &json!({ "error": "LibMP is missing from this build" }));
+        return send(
+            StatusCode::NOT_FOUND,
+            &json!({ "error": "LibMP is missing from this build" }),
+        );
     }
     Response::builder()
         .status(StatusCode::OK)
@@ -497,15 +585,25 @@ fn libmp() -> Response {
 /// Runs a command for another instance; failures come back as a body, hint included.
 async fn peer_call(bridge: Arc<Bridge>, headers: &HeaderMap, body: Value) -> Response {
     let Some(op) = body.get("op").and_then(Value::as_str) else {
-        return send(StatusCode::BAD_REQUEST, &json!({ "ok": false, "error": { "code": "BAD_PEER_CALL", "message": "no op" } }));
+        return send(
+            StatusCode::BAD_REQUEST,
+            &json!({ "ok": false, "error": { "code": "BAD_PEER_CALL", "message": "no op" } }),
+        );
     };
     let client = peer_id(headers);
     bridge.note_client(&client, ClientAbout::default());
-    let params = body.get("params").cloned().filter(|p| !p.is_null()).unwrap_or_else(|| json!({}));
+    let params = body
+        .get("params")
+        .cloned()
+        .filter(|p| !p.is_null())
+        .unwrap_or_else(|| json!({}));
     let studio = body.get("studioId").and_then(Value::as_str);
     let timeout = body.get("timeoutMs").and_then(Value::as_f64);
     match bridge.call(op, params, &client, studio, timeout).await {
         Ok(data) => send(StatusCode::OK, &json!({ "ok": true, "data": data })),
-        Err(e) => send(StatusCode::OK, &json!({ "ok": false, "error": { "code": e.code, "message": e.message, "hint": e.hint } })),
+        Err(e) => send(
+            StatusCode::OK,
+            &json!({ "ok": false, "error": { "code": e.code, "message": e.message, "hint": e.hint } }),
+        ),
     }
 }

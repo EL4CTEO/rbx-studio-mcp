@@ -24,13 +24,29 @@ pub struct Line {
 
 impl Line {
     pub fn new(level: &'static str, message: impl Into<String>) -> Self {
-        Self { level, message: message.into(), detail: None }
+        Self {
+            level,
+            message: message.into(),
+            detail: None,
+        }
     }
-    pub fn with(level: &'static str, message: impl Into<String>, detail: impl Into<String>) -> Self {
-        Self { level, message: message.into(), detail: Some(detail.into()) }
+    pub fn with(
+        level: &'static str,
+        message: impl Into<String>,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            level,
+            message: message.into(),
+            detail: Some(detail.into()),
+        }
     }
     pub fn opt(level: &'static str, message: impl Into<String>, detail: Option<String>) -> Self {
-        Self { level, message: message.into(), detail }
+        Self {
+            level,
+            message: message.into(),
+            detail,
+        }
     }
 }
 
@@ -75,16 +91,26 @@ fn parse(line: &str) -> Option<Value> {
 
 fn unparsed(line: &str) -> Reading {
     let t = line.trim();
-    if t.is_empty() { Reading::default() } else { reading(vec![Line::new("dim", t)], None) }
+    if t.is_empty() {
+        Reading::default()
+    } else {
+        reading(vec![Line::new("dim", t)], None)
+    }
 }
 
 fn read_prose(line: &str) -> Reading {
     let t = line.trim();
-    if t.is_empty() { Reading::default() } else { reading(vec![Line::new("reply", t)], None) }
+    if t.is_empty() {
+        Reading::default()
+    } else {
+        reading(vec![Line::new("reply", t)], None)
+    }
 }
 
-static OWN_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{OWN_SERVER}[_-]")).unwrap());
-static OWN_STRIP: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("^{OWN_SERVER}[_-]+")).unwrap());
+static OWN_PREFIX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("^{OWN_SERVER}[_-]")).unwrap());
+static OWN_STRIP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("^{OWN_SERVER}[_-]+")).unwrap());
 static MCP_PREFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new("^mcp__[^_]+__").unwrap());
 static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").unwrap());
 
@@ -111,12 +137,18 @@ fn tool_lines(name: &str, input: Option<&Value>) -> Vec<Line> {
 /// An agent's own tool call as a short phrase, never raw `key=value` arguments.
 fn friendly_tool(name: &str, input: Option<&Value>) -> String {
     let arg = |keys: &[&str]| {
-        input.and_then(|v| keys.iter().find_map(|k| v.get(*k).and_then(Value::as_str))).map(|s| {
-            let s = SPACE.replace_all(s, " ");
-            // A path reads best as its last part.
-            let s = s.rsplit(['/', '\\']).next().unwrap_or(&s).to_string();
-            if s.chars().count() > 40 { format!("{}…", s.chars().take(39).collect::<String>()) } else { s }
-        })
+        input
+            .and_then(|v| keys.iter().find_map(|k| v.get(*k).and_then(Value::as_str)))
+            .map(|s| {
+                let s = SPACE.replace_all(s, " ");
+                // A path reads best as its last part.
+                let s = s.rsplit(['/', '\\']).next().unwrap_or(&s).to_string();
+                if s.chars().count() > 40 {
+                    format!("{}…", s.chars().take(39).collect::<String>())
+                } else {
+                    s
+                }
+            })
     };
     let with = |verb: &str, keys: &[&str]| match arg(keys) {
         Some(subject) if !subject.is_empty() => format!("{verb} {subject}"),
@@ -126,7 +158,9 @@ fn friendly_tool(name: &str, input: Option<&Value>) -> String {
     match lower.as_str() {
         "toolsearch" => "Loading tools".into(),
         "read" | "read_file" | "view" => with("Reading", &["file_path", "path"]),
-        "edit" | "multiedit" | "write" | "write_file" | "str_replace_editor" => with("Editing", &["file_path", "path"]),
+        "edit" | "multiedit" | "write" | "write_file" | "str_replace_editor" => {
+            with("Editing", &["file_path", "path"])
+        }
         "bash" | "shell" | "powershell" | "run_shell_command" => "Running a command".into(),
         "grep" | "glob" | "search" => with("Searching", &["pattern"]),
         "webfetch" | "websearch" | "web_search" => "Searching the web".into(),
@@ -143,7 +177,11 @@ fn tool_lines_str(name: &str, input: &str) -> Vec<Line> {
 }
 
 fn say(text: &str) -> Vec<Line> {
-    text.split('\n').map(str::trim).filter(|p| !p.is_empty()).map(|p| Line::new("reply", p)).collect()
+    text.split('\n')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| Line::new("reply", p))
+        .collect()
 }
 
 fn s<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -169,20 +207,31 @@ fn first<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a Value> {
 }
 
 fn done_line(failed: bool) -> Line {
-    if failed { Line::new("error", "Failed") } else { Line::new("ok", "Done") }
+    if failed {
+        Line::new("error", "Failed")
+    } else {
+        Line::new("ok", "Done")
+    }
 }
 
 // --- adapters --------------------------------------------------------------
 
 fn read_anthropic(line: &str) -> Reading {
-    let Some(event) = parse(line) else { return unparsed(line) };
+    let Some(event) = parse(line) else {
+        return unparsed(line);
+    };
     let kind = s(&event, "type").unwrap_or("");
     if kind == "system" && s(&event, "subtype") == Some("init") {
         return reading(vec![], st(&event, "session_id"));
     }
     if kind == "assistant" {
         let mut lines = vec![];
-        for part in event.pointer("/message/content").and_then(Value::as_array).into_iter().flatten() {
+        for part in event
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             match s(part, "type") {
                 Some("text") => {
                     let text = js_string(part.get("text"), "");
@@ -190,22 +239,33 @@ fn read_anthropic(line: &str) -> Reading {
                         lines.extend(say(&text));
                     }
                 }
-                Some("tool_use") => lines.extend(tool_lines(s(part, "name").unwrap_or(""), part.get("input"))),
+                Some("tool_use") => {
+                    lines.extend(tool_lines(s(part, "name").unwrap_or(""), part.get("input")))
+                }
                 _ => {}
             }
         }
         return reading(lines, st(&event, "session_id"));
     }
     if kind == "result" {
-        return reading(vec![done_line(event.get("is_error") == Some(&Value::Bool(true)))], st(&event, "session_id"));
+        return reading(
+            vec![done_line(event.get("is_error") == Some(&Value::Bool(true)))],
+            st(&event, "session_id"),
+        );
     }
     Reading::default()
 }
 
 fn read_claude(line: &str) -> Reading {
-    let Some(event) = parse(line) else { return unparsed(line) };
+    let Some(event) = parse(line) else {
+        return unparsed(line);
+    };
     if s(&event, "type") == Some("result") {
-        let took = event.get("duration_ms").and_then(Value::as_f64).map(|d| format!("{:.1} s", d / 1000.0)).unwrap_or_default();
+        let took = event
+            .get("duration_ms")
+            .and_then(Value::as_f64)
+            .map(|d| format!("{:.1} s", d / 1000.0))
+            .unwrap_or_default();
         let failed = event.get("is_error") == Some(&Value::Bool(true));
         // One line: "Done · 35.6 s". No cost: it is noise in a build log.
         let message = [if failed { "Failed" } else { "Done" }.to_string(), took]
@@ -213,13 +273,18 @@ fn read_claude(line: &str) -> Reading {
             .filter(|p| !p.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-        return reading(vec![Line::new(if failed { "error" } else { "ok" }, message)], st(&event, "session_id"));
+        return reading(
+            vec![Line::new(if failed { "error" } else { "ok" }, message)],
+            st(&event, "session_id"),
+        );
     }
     read_anthropic(line)
 }
 
 fn read_codex(line: &str) -> Reading {
-    let Some(event) = parse(line) else { return unparsed(line) };
+    let Some(event) = parse(line) else {
+        return unparsed(line);
+    };
     let kind = s(&event, "type").unwrap_or("");
     if kind == "thread.started" {
         return reading(vec![], st(&event, "thread_id"));
@@ -228,10 +293,14 @@ fn read_codex(line: &str) -> Reading {
         return reading(vec![Line::new("ok", "Done")], None);
     }
     if kind == "turn.failed" || kind == "error" {
-        let message = event.pointer("/error/message").or_else(|| event.get("message"));
+        let message = event
+            .pointer("/error/message")
+            .or_else(|| event.get("message"));
         return reading(vec![Line::new("error", js_string(message, "Failed"))], None);
     }
-    let Some(item) = event.get("item") else { return Reading::default() };
+    let Some(item) = event.get("item") else {
+        return Reading::default();
+    };
     let item_type = s(item, "type").unwrap_or("");
     if item_type == "agent_message" && kind == "item.completed" {
         return reading(say(&js_string(item.get("text"), "")), None);
@@ -241,35 +310,51 @@ fn read_codex(line: &str) -> Reading {
             if s(item, "server") == Some(OWN_SERVER) {
                 return Reading::default();
             }
-            return reading(tool_lines(&js_string(item.get("tool"), "tool"), item.get("arguments")), None);
+            return reading(
+                tool_lines(&js_string(item.get("tool"), "tool"), item.get("arguments")),
+                None,
+            );
         }
         if item_type == "command_execution" {
-            return reading(tool_lines_str("shell", s(item, "command").unwrap_or("")), None);
+            return reading(
+                tool_lines_str("shell", s(item, "command").unwrap_or("")),
+                None,
+            );
         }
     }
     if item_type == "error" && kind == "item.completed" {
-        return reading(vec![Line::new("error", js_string(item.get("message"), "Failed"))], None);
+        return reading(
+            vec![Line::new("error", js_string(item.get("message"), "Failed"))],
+            None,
+        );
     }
     Reading::default()
 }
 
 fn read_opencode(line: &str) -> Reading {
-    let Some(event) = parse(line) else { return unparsed(line) };
+    let Some(event) = parse(line) else {
+        return unparsed(line);
+    };
     let session = st(&event, "sessionID");
     let kind = s(&event, "type").unwrap_or("");
     let empty = Value::Object(Map::new());
     let part = event.get("part").unwrap_or(&empty);
     if kind == "text"
-        && let Some(text) = s(part, "text") {
-            return reading(say(text), session);
-        }
+        && let Some(text) = s(part, "text")
+    {
+        return reading(say(text), session);
+    }
     if kind == "tool_use"
-        && let Some(tool) = s(part, "tool") {
-            return reading(tool_lines(tool, part.pointer("/state/input")), session);
-        }
+        && let Some(tool) = s(part, "tool")
+    {
+        return reading(tool_lines(tool, part.pointer("/state/input")), session);
+    }
     if kind == "error" {
         let message = event.get("error").or_else(|| part.get("error"));
-        return reading(vec![Line::new("error", js_string(message, "Failed"))], session);
+        return reading(
+            vec![Line::new("error", js_string(message, "Failed"))],
+            session,
+        );
     }
     reading(vec![], session)
 }
@@ -279,57 +364,103 @@ fn read_generic(line: &str) -> Reading {
 }
 
 fn read_gemini(line: &str) -> Reading {
-    let Some(event) = parse(line) else { return unparsed(line) };
+    let Some(event) = parse(line) else {
+        return unparsed(line);
+    };
     match s(&event, "type").unwrap_or("") {
-        "init" => reading(vec![], st(&event, "session_id").or_else(|| st(&event, "sessionId"))),
+        "init" => reading(
+            vec![],
+            st(&event, "session_id").or_else(|| st(&event, "sessionId")),
+        ),
         "message" => {
             if s(&event, "role") == Some("user") {
                 return Reading::default();
             }
-            reading(say(&js_string(first(&event, &["content", "text"]), "")), None)
+            reading(
+                say(&js_string(first(&event, &["content", "text"]), "")),
+                None,
+            )
         }
         "tool_use" => reading(
-            tool_lines(&js_string(first(&event, &["name", "tool"]), "tool"), first(&event, &["args", "input"])),
+            tool_lines(
+                &js_string(first(&event, &["name", "tool"]), "tool"),
+                first(&event, &["args", "input"]),
+            ),
             None,
         ),
-        "error" => reading(vec![Line::new("error", js_string(event.get("message"), "Failed"))], None),
+        "error" => reading(
+            vec![Line::new(
+                "error",
+                js_string(event.get("message"), "Failed"),
+            )],
+            None,
+        ),
         "result" => reading(vec![Line::new("ok", "Done")], None),
         _ => Reading::default(),
     }
 }
 
 fn read_cursor(line: &str) -> Reading {
-    let Some(event) = parse(line) else { return unparsed(line) };
+    let Some(event) = parse(line) else {
+        return unparsed(line);
+    };
     let session = st(&event, "session_id");
     let kind = s(&event, "type").unwrap_or("");
     if kind == "assistant" {
         let text: String = event
             .pointer("/message/content")
             .and_then(Value::as_array)
-            .map(|parts| parts.iter().filter(|p| s(p, "type") == Some("text")).map(|p| js_string(p.get("text"), "")).collect())
+            .map(|parts| {
+                parts
+                    .iter()
+                    .filter(|p| s(p, "type") == Some("text"))
+                    .map(|p| js_string(p.get("text"), ""))
+                    .collect()
+            })
             .unwrap_or_default();
         return reading(say(&text), session);
     }
     if kind == "tool_call" && s(&event, "subtype") == Some("started") {
         let call = event.get("tool_call").and_then(Value::as_object);
-        let named = call.and_then(|c| c.keys().next().cloned()).unwrap_or_else(|| "tool".into());
+        let named = call
+            .and_then(|c| c.keys().next().cloned())
+            .unwrap_or_else(|| "tool".into());
         let inner = call.and_then(|c| c.get(&named));
-        let name = inner.and_then(|i| s(i, "name")).map(str::to_string).unwrap_or(named);
-        return reading(tool_lines(&name, inner.and_then(|i| i.get("args"))), session);
+        let name = inner
+            .and_then(|i| s(i, "name"))
+            .map(str::to_string)
+            .unwrap_or(named);
+        return reading(
+            tool_lines(&name, inner.and_then(|i| i.get("args"))),
+            session,
+        );
     }
     if kind == "result" {
-        return reading(vec![done_line(event.get("is_error") == Some(&Value::Bool(true)))], session);
+        return reading(
+            vec![done_line(event.get("is_error") == Some(&Value::Bool(true)))],
+            session,
+        );
     }
     if kind == "error" {
-        return reading(vec![Line::new("error", js_string(event.get("message"), "Failed"))], session);
+        return reading(
+            vec![Line::new(
+                "error",
+                js_string(event.get("message"), "Failed"),
+            )],
+            session,
+        );
     }
     reading(vec![], session)
 }
 
 fn read_droid(line: &str) -> Reading {
-    let Some(event) = parse(line) else { return unparsed(line) };
+    let Some(event) = parse(line) else {
+        return unparsed(line);
+    };
     let text = first(&event, &["result", "output", "message", "text"]);
-    let session = first(&event, &["session_id", "sessionId"]).and_then(Value::as_str).map(str::to_string);
+    let session = first(&event, &["session_id", "sessionId"])
+        .and_then(Value::as_str)
+        .map(str::to_string);
     match text.and_then(Value::as_str) {
         Some(t) if !t.trim().is_empty() => reading(say(t), session),
         _ => reading(vec![], session),
@@ -337,28 +468,57 @@ fn read_droid(line: &str) -> Reading {
 }
 
 fn read_goose(line: &str) -> Reading {
-    let Some(event) = parse(line) else { return unparsed(line) };
-    let session = first(&event, &["session_id", "session", "name"]).and_then(Value::as_str).map(str::to_string);
+    let Some(event) = parse(line) else {
+        return unparsed(line);
+    };
+    let session = first(&event, &["session_id", "session", "name"])
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let kind = s(&event, "type").unwrap_or("");
     if matches!(kind, "text" | "message" | "assistant") {
-        let text = first(&event, &["text", "content"]).or_else(|| event.pointer("/message/content"));
+        let text =
+            first(&event, &["text", "content"]).or_else(|| event.pointer("/message/content"));
         if let Some(t) = text.and_then(Value::as_str) {
             return reading(say(t), session);
         }
     }
     if matches!(kind, "tool_use" | "tool_request") {
-        return reading(tool_lines(&js_string(first(&event, &["name", "tool"]), "tool"), event.get("input")), session);
+        return reading(
+            tool_lines(
+                &js_string(first(&event, &["name", "tool"]), "tool"),
+                event.get("input"),
+            ),
+            session,
+        );
     }
     if kind == "error" {
-        return reading(vec![Line::new("error", js_string(event.get("message"), "Failed"))], session);
+        return reading(
+            vec![Line::new(
+                "error",
+                js_string(event.get("message"), "Failed"),
+            )],
+            session,
+        );
     }
     reading(vec![], session)
 }
 
-const SESSION_KEYS: [&str; 7] = ["session_id", "sessionId", "sessionID", "thread_id", "threadId", "conversation_id", "conversationId"];
+const SESSION_KEYS: [&str; 7] = [
+    "session_id",
+    "sessionId",
+    "sessionID",
+    "thread_id",
+    "threadId",
+    "conversation_id",
+    "conversationId",
+];
 
 fn session_of(event: &Value) -> Option<String> {
-    SESSION_KEYS.iter().filter_map(|k| s(event, k)).find(|v| !v.is_empty()).map(str::to_string)
+    SESSION_KEYS
+        .iter()
+        .filter_map(|k| s(event, k))
+        .find(|v| !v.is_empty())
+        .map(str::to_string)
 }
 
 fn text_of(value: Option<&Value>) -> String {
@@ -387,19 +547,29 @@ fn args_of(value: Option<&Value>) -> Option<Value> {
 
 /// Reads whichever event-stream family a newer CLI copied, by its shape.
 fn read_events(line: &str) -> Reading {
-    let Some(event) = parse(line).filter(|e| !e.is_array()) else { return unparsed(line) };
+    let Some(event) = parse(line).filter(|e| !e.is_array()) else {
+        return unparsed(line);
+    };
     let session = session_of(&event);
     let kind = s(&event, "type").unwrap_or("");
     let role = s(&event, "role");
-    let with_session = |r: Reading, session: &Option<String>| Reading { lines: r.lines, session: r.session.or_else(|| session.clone()) };
+    let with_session = |r: Reading, session: &Option<String>| Reading {
+        lines: r.lines,
+        session: r.session.or_else(|| session.clone()),
+    };
 
     if kind == "user" || matches!(role, Some("user" | "tool" | "system")) {
         return reading(vec![], session);
     }
-    if matches!(kind, "tool_result" | "observation" | "hook_event" | "team_event") {
+    if matches!(
+        kind,
+        "tool_result" | "observation" | "hook_event" | "team_event"
+    ) {
         return reading(vec![], session);
     }
-    if (kind == "system" && s(&event, "subtype") == Some("init")) || (kind == "assistant" && event.get("message").is_some()) {
+    if (kind == "system" && s(&event, "subtype") == Some("init"))
+        || (kind == "assistant" && event.get("message").is_some())
+    {
         return with_session(read_anthropic(line), &session);
     }
     if kind == "result" {
@@ -414,7 +584,14 @@ fn read_events(line: &str) -> Reading {
             Some(e @ Value::Object(_)) => st(e, "message"),
             _ => st(&event, "result"),
         };
-        return reading(vec![Line::opt("error", "Failed", reason.map(|r| r.chars().take(200).collect()))], session);
+        return reading(
+            vec![Line::opt(
+                "error",
+                "Failed",
+                reason.map(|r| r.chars().take(200).collect()),
+            )],
+            session,
+        );
     }
     if event.get("item").is_some() && kind.starts_with("item.") {
         return with_session(read_codex(line), &session);
@@ -431,27 +608,55 @@ fn read_events(line: &str) -> Reading {
         return reading(lines, session);
     }
     if kind == "run_aborted" {
-        return reading(vec![Line::new("warn", js_string(first(&event, &["message", "reason"]), "agent stopped"))], session);
+        return reading(
+            vec![Line::new(
+                "warn",
+                js_string(first(&event, &["message", "reason"]), "agent stopped"),
+            )],
+            session,
+        );
     }
     if kind == "agent_event" {
         let empty = Value::Object(Map::new());
         let inner = event.get("event").unwrap_or(&empty);
         if s(inner, "type") == Some("error") {
-            return reading(vec![Line::new("error", js_string(first(inner, &["message", "error"]), "Failed"))], session);
+            return reading(
+                vec![Line::new(
+                    "error",
+                    js_string(first(inner, &["message", "error"]), "Failed"),
+                )],
+                session,
+            );
         }
-        let tool = s(inner, "toolName").or_else(|| s(inner, "tool_name")).or_else(|| {
-            js_string(inner.get("contentType"), "").to_lowercase().contains("tool").then(|| s(inner, "name")).flatten()
-        });
+        let tool = s(inner, "toolName")
+            .or_else(|| s(inner, "tool_name"))
+            .or_else(|| {
+                js_string(inner.get("contentType"), "")
+                    .to_lowercase()
+                    .contains("tool")
+                    .then(|| s(inner, "name"))
+                    .flatten()
+            });
         if s(inner, "type") == Some("content_start")
-            && let Some(tool) = tool {
-                return reading(tool_lines(tool, args_of(first(inner, &["input", "args"])).as_ref()), session);
-            }
+            && let Some(tool) = tool
+        {
+            return reading(
+                tool_lines(tool, args_of(first(inner, &["input", "args"])).as_ref()),
+                session,
+            );
+        }
         return reading(vec![], session);
     }
     if kind == "action" {
         let action = js_string(event.get("action"), "action");
         if action == "message" || action == "finish" {
-            return reading(say(&text_of(first(&event, &["message", "content", "thought", "final_thought"]))), session);
+            return reading(
+                say(&text_of(first(
+                    &event,
+                    &["message", "content", "thought", "final_thought"],
+                ))),
+                session,
+            );
         }
         let mut input = Map::new();
         if let Some(p) = event.get("path") {
@@ -464,10 +669,21 @@ fn read_events(line: &str) -> Reading {
     }
     if role == Some("assistant") {
         let mut lines = say(&text_of(event.get("content")));
-        for call in event.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
-            let name = call.pointer("/function/name").and_then(Value::as_str).or_else(|| s(call, "name"));
+        for call in event
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let name = call
+                .pointer("/function/name")
+                .and_then(Value::as_str)
+                .or_else(|| s(call, "name"));
             if let Some(name) = name {
-                let args = args_of(call.pointer("/function/arguments").or_else(|| call.get("arguments")));
+                let args = args_of(
+                    call.pointer("/function/arguments")
+                        .or_else(|| call.get("arguments")),
+                );
                 lines.extend(tool_lines(name, args.as_ref()));
             }
         }
@@ -476,11 +692,22 @@ fn read_events(line: &str) -> Reading {
     let empty = Value::Object(Map::new());
     let part = event.get("part").unwrap_or(&empty);
     if kind == "text" || (kind == "message" && role != Some("user")) {
-        return reading(say(&text_of(part.get("text").or_else(|| first(&event, &["text", "content"])))), session);
+        return reading(
+            say(&text_of(
+                part.get("text")
+                    .or_else(|| first(&event, &["text", "content"])),
+            )),
+            session,
+        );
     }
     if matches!(kind, "tool_use" | "tool_call" | "tool_request") {
-        let name = part.get("tool").or_else(|| first(&event, &["name", "tool", "tool_name"]));
-        let args = args_of(part.pointer("/state/input").or_else(|| first(&event, &["input", "args", "arguments"])));
+        let name = part
+            .get("tool")
+            .or_else(|| first(&event, &["name", "tool", "tool_name"]));
+        let args = args_of(
+            part.pointer("/state/input")
+                .or_else(|| first(&event, &["input", "args", "arguments"])),
+        );
         return reading(tool_lines(&js_string(name, "tool"), args.as_ref()), session);
     }
     if matches!(kind, "init" | "step_start" | "step_finish") {
@@ -489,15 +716,29 @@ fn read_events(line: &str) -> Reading {
     if kind == "error" || event.get("ok") == Some(&Value::Bool(false)) {
         let message = match event.get("error") {
             Some(Value::String(e)) => e.clone(),
-            Some(e @ Value::Object(_)) => st(e, "message").unwrap_or_else(|| js_string(event.get("message"), "Failed")),
+            Some(e @ Value::Object(_)) => {
+                st(e, "message").unwrap_or_else(|| js_string(event.get("message"), "Failed"))
+            }
             _ => js_string(event.get("message"), "Failed"),
         };
         return reading(vec![Line::new("error", message)], session);
     }
     if let Some(payloads) = event.get("payloads").and_then(Value::as_array) {
-        return reading(payloads.iter().flat_map(|p| say(&text_of(p.get("text")))).collect(), session);
+        return reading(
+            payloads
+                .iter()
+                .flat_map(|p| say(&text_of(p.get("text"))))
+                .collect(),
+            session,
+        );
     }
-    reading(say(&text_of(first(&event, &["text", "content", "output", "result", "message"]))), session)
+    reading(
+        say(&text_of(first(
+            &event,
+            &["text", "content", "output", "result", "message"],
+        ))),
+        session,
+    )
 }
 
 // --- registry ---------------------------------------------------------------
@@ -506,7 +747,12 @@ macro_rules! v {
     ($($x:expr),* $(,)?) => { vec![$(String::from($x)),*] };
 }
 
-fn with_session(mut argv: Vec<String>, flag: &[&str], session: Option<&str>, at_start: bool) -> Vec<String> {
+fn with_session(
+    mut argv: Vec<String>,
+    flag: &[&str],
+    session: Option<&str>,
+    at_start: bool,
+) -> Vec<String> {
     if let Some(sid) = session {
         let mut pre: Vec<String> = flag.iter().map(|s| s.to_string()).collect();
         pre.push(sid.to_string());
@@ -529,9 +775,16 @@ pub static REGISTRY: LazyLock<Vec<Harness>> = LazyLock::new(|| {
             argv: |p, sid| {
                 let mut a = with_session(vec![], &["--resume"], sid, true);
                 a.extend(v![
-                    "--print", p, "--output-format", "stream-json", "--verbose",
+                    "--print",
+                    p,
+                    "--output-format",
+                    "stream-json",
+                    "--verbose",
                     // A prompt typed in Studio is not consent to edit the user's disk.
-                    "--allowedTools", "mcp__rbx-studio", "--permission-mode", "dontAsk"
+                    "--allowedTools",
+                    "mcp__rbx-studio",
+                    "--permission-mode",
+                    "dontAsk"
                 ]);
                 a
             },
@@ -577,7 +830,14 @@ pub static REGISTRY: LazyLock<Vec<Harness>> = LazyLock::new(|| {
             argv: |p, _| v!["--profile", "headless", "--patch", dsh_overlay(), p],
             read: read_prose,
         },
-        Harness { id: "gemini", label: "Gemini CLI", bin: "gemini", mcp: Mcp::None, argv: |p, _| v!["--output-format", "stream-json", "-p", p], read: read_gemini },
+        Harness {
+            id: "gemini",
+            label: "Gemini CLI",
+            bin: "gemini",
+            mcp: Mcp::None,
+            argv: |p, _| v!["--output-format", "stream-json", "-p", p],
+            read: read_gemini,
+        },
         Harness {
             id: "cursor",
             label: "Cursor Agent",
@@ -601,7 +861,14 @@ pub static REGISTRY: LazyLock<Vec<Harness>> = LazyLock::new(|| {
             },
             read: read_anthropic,
         },
-        Harness { id: "qwen", label: "Qwen Code", bin: "qwen", mcp: Mcp::None, argv: |p, _| v!["--output-format", "stream-json", "-p", p], read: read_gemini },
+        Harness {
+            id: "qwen",
+            label: "Qwen Code",
+            bin: "qwen",
+            mcp: Mcp::None,
+            argv: |p, _| v!["--output-format", "stream-json", "-p", p],
+            read: read_gemini,
+        },
         Harness {
             id: "droid",
             label: "Factory Droid",
@@ -637,11 +904,35 @@ pub static REGISTRY: LazyLock<Vec<Harness>> = LazyLock::new(|| {
             label: "GitHub Copilot CLI",
             bin: "copilot",
             mcp: Mcp::None,
-            argv: |p, _| v!["-p", p, "--no-ask-user", "--allow-tool", "rbx-studio", "--allow-tool", "roblox-studio"],
+            argv: |p, _| {
+                v![
+                    "-p",
+                    p,
+                    "--no-ask-user",
+                    "--allow-tool",
+                    "rbx-studio",
+                    "--allow-tool",
+                    "roblox-studio"
+                ]
+            },
             read: read_prose,
         },
-        Harness { id: "aider", label: "Aider", bin: "aider", mcp: Mcp::None, argv: |p, _| v!["--message", p, "--yes", "--no-pretty"], read: read_prose },
-        Harness { id: "crush", label: "Crush", bin: "crush", mcp: Mcp::None, argv: |p, _| v!["run", p], read: read_prose },
+        Harness {
+            id: "aider",
+            label: "Aider",
+            bin: "aider",
+            mcp: Mcp::None,
+            argv: |p, _| v!["--message", p, "--yes", "--no-pretty"],
+            read: read_prose,
+        },
+        Harness {
+            id: "crush",
+            label: "Crush",
+            bin: "crush",
+            mcp: Mcp::None,
+            argv: |p, _| v!["run", p],
+            read: read_prose,
+        },
         Harness {
             id: "kimi",
             label: "Kimi Code",
@@ -681,7 +972,14 @@ pub static REGISTRY: LazyLock<Vec<Harness>> = LazyLock::new(|| {
             },
             read: read_events,
         },
-        Harness { id: "auggie", label: "Auggie", bin: "auggie", mcp: Mcp::Config("--mcp-config"), argv: |p, _| v!["--print", "--mode", "json", p], read: read_events },
+        Harness {
+            id: "auggie",
+            label: "Auggie",
+            bin: "auggie",
+            mcp: Mcp::Config("--mcp-config"),
+            argv: |p, _| v!["--print", "--mode", "json", p],
+            read: read_events,
+        },
         Harness {
             id: "qoder",
             label: "Qoder CLI",
@@ -694,14 +992,28 @@ pub static REGISTRY: LazyLock<Vec<Harness>> = LazyLock::new(|| {
             },
             read: read_events,
         },
-        Harness { id: "continue", label: "Continue CLI", bin: "cn", mcp: Mcp::None, argv: |p, _| v!["-p", "--format", "json", p], read: read_events },
+        Harness {
+            id: "continue",
+            label: "Continue CLI",
+            bin: "cn",
+            mcp: Mcp::None,
+            argv: |p, _| v!["-p", "--format", "json", p],
+            read: read_events,
+        },
         Harness {
             id: "kiro",
             label: "Kiro CLI",
             bin: "kiro-cli",
             mcp: Mcp::None,
             argv: |p, sid| {
-                let mut a = v!["chat", "--no-interactive", "--agent-engine", "v3", "--output-format", "stream-json"];
+                let mut a = v![
+                    "chat",
+                    "--no-interactive",
+                    "--agent-engine",
+                    "v3",
+                    "--output-format",
+                    "stream-json"
+                ];
                 if let Some(sid) = sid {
                     a.extend(v!["--resume-id", sid]);
                 }
@@ -734,7 +1046,14 @@ pub static REGISTRY: LazyLock<Vec<Harness>> = LazyLock::new(|| {
             },
             read: read_events,
         },
-        Harness { id: "openhands", label: "OpenHands", bin: "openhands", mcp: Mcp::None, argv: |p, _| v!["--headless", "--json", "-t", p], read: read_events },
+        Harness {
+            id: "openhands",
+            label: "OpenHands",
+            bin: "openhands",
+            mcp: Mcp::None,
+            argv: |p, _| v!["--headless", "--json", "-t", p],
+            read: read_events,
+        },
         Harness {
             id: "hermes",
             label: "Hermes Agent",
@@ -755,10 +1074,27 @@ pub static REGISTRY: LazyLock<Vec<Harness>> = LazyLock::new(|| {
             label: "OpenClaw",
             bin: "openclaw",
             mcp: Mcp::None,
-            argv: |p, sid| v!["agent", "--local", "--session-id", sid.unwrap_or("rbx-studio-panel"), "--json", "--message", p],
+            argv: |p, sid| {
+                v![
+                    "agent",
+                    "--local",
+                    "--session-id",
+                    sid.unwrap_or("rbx-studio-panel"),
+                    "--json",
+                    "--message",
+                    p
+                ]
+            },
             read: read_events,
         },
-        Harness { id: "oz", label: "Warp Oz", bin: "oz", mcp: Mcp::Config("--mcp"), argv: |p, _| v!["agent", "run", "--prompt", p], read: read_events },
+        Harness {
+            id: "oz",
+            label: "Warp Oz",
+            bin: "oz",
+            mcp: Mcp::Config("--mcp"),
+            argv: |p, _| v!["agent", "run", "--prompt", p],
+            read: read_events,
+        },
         Harness {
             id: "rovodev",
             label: "Rovo Dev",
@@ -798,8 +1134,22 @@ pub static REGISTRY: LazyLock<Vec<Harness>> = LazyLock::new(|| {
             },
             read: read_prose,
         },
-        Harness { id: "letta", label: "Letta Code", bin: "letta", mcp: Mcp::None, argv: |p, _| v!["-p", p], read: read_prose },
-        Harness { id: "trae", label: "Trae Agent", bin: "trae-cli", mcp: Mcp::None, argv: |p, _| v!["run", p], read: read_prose },
+        Harness {
+            id: "letta",
+            label: "Letta Code",
+            bin: "letta",
+            mcp: Mcp::None,
+            argv: |p, _| v!["-p", p],
+            read: read_prose,
+        },
+        Harness {
+            id: "trae",
+            label: "Trae Agent",
+            bin: "trae-cli",
+            mcp: Mcp::None,
+            argv: |p, _| v!["run", p],
+            read: read_prose,
+        },
     ]
 });
 
@@ -814,7 +1164,12 @@ pub fn known() -> &'static [Harness] {
 
 /// Whether an MCP client's self-reported name is this harness.
 pub fn matches_client(harness: &Harness, client_name: &str) -> bool {
-    let flat = |v: &str| v.to_lowercase().chars().filter(char::is_ascii_alphanumeric).collect::<String>();
+    let flat = |v: &str| {
+        v.to_lowercase()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+    };
     let id = flat(harness.id);
     let name = flat(client_name);
     !id.is_empty() && !name.is_empty() && (name.starts_with(&id) || id.starts_with(&name))
@@ -862,7 +1217,8 @@ fn where_is(bin: &str) -> Option<PathBuf> {
 pub fn cmd_quote(arg: &str) -> String {
     static QUOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(\\*)""#).unwrap());
     static TRAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\\*)$").unwrap());
-    static SPECIAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"[()\[\]%!^"`<>&|;, *?]"#).unwrap());
+    static SPECIAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"[()\[\]%!^"`<>&|;, *?]"#).unwrap());
     let flat = arg.replace("\r\n", " ").replace('\n', " ");
     let inner = QUOTE.replace_all(&flat, r#"$1$1\""#);
     let inner = TRAIL.replace(&inner, "$1$1");
@@ -871,7 +1227,10 @@ pub fn cmd_quote(arg: &str) -> String {
 }
 
 pub fn installed() -> Vec<&'static Harness> {
-    REGISTRY.iter().filter(|h| where_is(h.bin).is_some()).collect()
+    REGISTRY
+        .iter()
+        .filter(|h| where_is(h.bin).is_some())
+        .collect()
 }
 
 pub fn find(id: &str) -> Option<&'static Harness> {
@@ -893,7 +1252,11 @@ static SCRATCH: OnceLock<Scratch> = OnceLock::new();
 fn scratch_dir() -> PathBuf {
     SCRATCH
         .get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!("rbx-studio-mcp-{}-{}", std::process::id(), uuid::Uuid::new_v4().simple()));
+            let dir = std::env::temp_dir().join(format!(
+                "rbx-studio-mcp-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4().simple()
+            ));
             let _ = std::fs::create_dir_all(&dir);
             Scratch(dir)
         })
@@ -909,7 +1272,9 @@ pub fn cleanup() {
 }
 
 fn self_exe() -> String {
-    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "rbx-studio-mcp".into())
+    std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "rbx-studio-mcp".into())
 }
 
 /// An MCP config naming THIS binary, so the agent drives the same bridge version.
@@ -994,7 +1359,13 @@ async fn kill_tree(child: &mut tokio::process::Child) {
 }
 
 /// Starts `harness` on `prompt`, reporting every row through `emit`.
-pub fn run(harness: &'static Harness, prompt: &str, cwd: PathBuf, session: Option<String>, emit: Arc<dyn Fn(Line) + Send + Sync>) -> Run {
+pub fn run(
+    harness: &'static Harness,
+    prompt: &str,
+    cwd: PathBuf,
+    session: Option<String>,
+    emit: Arc<dyn Fn(Line) + Send + Sync>,
+) -> Run {
     let (cancel_tx, mut cancel_rx) = watch::channel(false);
     let (done_tx, done_rx) = oneshot::channel();
 
@@ -1005,13 +1376,21 @@ pub fn run(harness: &'static Harness, prompt: &str, cwd: PathBuf, session: Optio
     }
 
     let Some(executable) = where_is(harness.bin) else {
-        emit(Line::new("error", format!("{} is not on PATH", harness.bin)));
+        emit(Line::new(
+            "error",
+            format!("{} is not on PATH", harness.bin),
+        ));
         let _ = done_tx.send(None);
-        return Run { cancel: cancel_tx, done: done_rx };
+        return Run {
+            cancel: cancel_tx,
+            done: done_rx,
+        };
     };
 
     let via_cmd = cfg!(windows)
-        && executable.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+        && executable
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
     let mut command = if via_cmd {
         let comspec = std::env::var("ComSpec").unwrap_or_else(|_| "cmd.exe".into());
         let mut line = vec![cmd_quote(&executable.to_string_lossy())];
@@ -1021,7 +1400,8 @@ pub fn run(harness: &'static Harness, prompt: &str, cwd: PathBuf, session: Optio
         let mut c = tokio::process::Command::new(comspec);
         #[cfg(windows)]
         {
-            c.raw_arg("/d /s /c").raw_arg(format!("\"{}\"", line.join(" ")));
+            c.raw_arg("/d /s /c")
+                .raw_arg(format!("\"{}\"", line.join(" ")));
         }
         c
     } else {
@@ -1044,9 +1424,16 @@ pub fn run(harness: &'static Harness, prompt: &str, cwd: PathBuf, session: Optio
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
-            emit(Line::with("error", format!("could not start {}", harness.bin), e.to_string()));
+            emit(Line::with(
+                "error",
+                format!("could not start {}", harness.bin),
+                e.to_string(),
+            ));
             let _ = done_tx.send(session);
-            return Run { cancel: cancel_tx, done: done_rx };
+            return Run {
+                cancel: cancel_tx,
+                done: done_rx,
+            };
         }
     };
 
@@ -1109,16 +1496,24 @@ pub fn run(harness: &'static Harness, prompt: &str, cwd: PathBuf, session: Optio
         if stopped {
             emit(Line::new("warn", "agent stopped"));
         } else if let Ok(status) = status
-            && let Some(code) = status.code().filter(|c| *c != 0) {
-                let c = complaint.lock().trim().to_string();
-                let tail: Vec<&str> = c.split('\n').collect();
-                let tail = tail[tail.len().saturating_sub(2)..].join(" ");
-                emit(Line::opt("error", format!("{} exited {code}", harness.label), (!tail.is_empty()).then_some(tail)));
-            }
+            && let Some(code) = status.code().filter(|c| *c != 0)
+        {
+            let c = complaint.lock().trim().to_string();
+            let tail: Vec<&str> = c.split('\n').collect();
+            let tail = tail[tail.len().saturating_sub(2)..].join(" ");
+            emit(Line::opt(
+                "error",
+                format!("{} exited {code}", harness.label),
+                (!tail.is_empty()).then_some(tail),
+            ));
+        }
         let _ = done_tx.send(session);
     });
 
-    Run { cancel: cancel_tx, done: done_rx }
+    Run {
+        cancel: cancel_tx,
+        done: done_rx,
+    }
 }
 
 #[cfg(test)]

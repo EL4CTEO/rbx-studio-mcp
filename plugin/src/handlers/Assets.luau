@@ -15,6 +15,7 @@
 local AssetService = game:GetService("AssetService")
 local InsertService = game:GetService("InsertService")
 
+local Context = require(script.Parent.Parent.Context)
 local Dispatch = require(script.Parent.Parent.Dispatch)
 local Paths = require(script.Parent.Parent.Paths)
 local Serialize = require(script.Parent.Parent.Serialize)
@@ -633,12 +634,46 @@ function Assets.peek(params: { [string]: any }): { [string]: any }
 	}
 end
 
+--[[
+	Saves the open place over itself on Roblox, and publishes it when `live`.
+
+	`SavePlaceAsync` publishes unless told otherwise, so the flag is always sent.
+	The place id comes from the server's own check a moment earlier: if another
+	place was opened in this window since, saving would hit the wrong game.
+]]
+function Assets.publish(params: { [string]: any }): { [string]: any }
+	if Context.of() ~= "edit" then
+		Dispatch.fail(
+			"NOT_EDITING",
+			"Only the editor session can publish; a playtest holds changes that are thrown away.",
+			"Pass the editor's `studioId` from list_studios, or stop the playtest first."
+		)
+	end
+	if game.PlaceId == 0 or game.PlaceId ~= params.placeId then
+		Dispatch.fail("WRONG_PLACE", "The place open in Studio changed since this was requested, so nothing was saved.")
+	end
+	local live = params.live == true
+	Dispatch.checkDeadline()
+	local ok, why = pcall(function()
+		(AssetService :: any):SavePlaceAsync({ SaveWithoutPublish = not live })
+	end)
+	if not ok then
+		Dispatch.fail(
+			"PUBLISH_FAILED",
+			string.format("Roblox did not save the place: %s", tostring(why)),
+			"The user may lack edit rights, or the place may not allow saving through the API. File > Publish to Roblox always works."
+		)
+	end
+	return { placeId = game.PlaceId, universeId = game.GameId, published = live }
+end
+
 function Assets.register()
 	Dispatch.registerAll("assets", {
 		audio = Assets.audio,
 		peek = Assets.peek,
 		insert = Assets.insert,
 		bake = Assets.bake,
+		publish = Assets.publish,
 	})
 end
 

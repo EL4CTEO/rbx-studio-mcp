@@ -1,11 +1,13 @@
 /**
- * Builds the per-platform npm package for one compiled binary.
+ * Builds the per-platform npm package for one compiled binary, with the
+ * luau-lsp it checks scripts with beside it.
  *
  * Usage: node scripts/package-native.mjs <target> <path-to-binary> <out-dir>
  *   target: win32-x64 | win32-arm64 | darwin-arm64 | darwin-x64
  */
 import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { installLuauLsp } from "./lib/luau-lsp.mjs";
 import { root } from "./lib/native.mjs";
 
 const [target, binary, outDir] = process.argv.slice(2);
@@ -20,6 +22,7 @@ mkdirSync(join(dir, "bin"), { recursive: true });
 const exe = os === "win32" ? "rbx-studio-mcp.exe" : "rbx-studio-mcp";
 copyFileSync(binary, join(dir, "bin", exe));
 if (os !== "win32") chmodSync(join(dir, "bin", exe), 0o755);
+await installLuauLsp(os, join(dir, "bin"));
 writeFileSync(
   join(dir, "package.json"),
   `${JSON.stringify(

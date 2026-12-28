@@ -101,20 +101,35 @@ pub fn parse_identity(body: &[u8], transport: &str) -> Result<StudioIdentity, St
         .filter(|s| !s.is_empty())
         .ok_or("handshake is missing studioId")?;
     let text = |key: &str, fallback: &str| -> String {
-        raw.get(key).and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(fallback).to_string()
+        raw.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback)
+            .to_string()
     };
     Ok(StudioIdentity {
         studio_id: studio_id.to_string(),
         place_name: text("placeName", "Unnamed place"),
-        place_id: raw.get("placeId").and_then(Value::as_f64).filter(|f| f.is_finite()).map(|f| f as i64).unwrap_or(0),
+        place_id: raw
+            .get("placeId")
+            .and_then(Value::as_f64)
+            .filter(|f| f.is_finite())
+            .map(|f| f as i64)
+            .unwrap_or(0),
         plugin_version: text("pluginVersion", "unknown"),
         build_id: text("buildId", "unknown"),
-        protocol_version: raw.get("protocolVersion").and_then(Value::as_i64).unwrap_or(1),
+        protocol_version: raw
+            .get("protocolVersion")
+            .and_then(Value::as_i64)
+            .unwrap_or(1),
         transport: match raw.get("transport").and_then(Value::as_str) {
             Some(t @ ("sse" | "poll")) => t.to_string(),
             _ => transport.to_string(),
         },
-        context: raw.get("context").and_then(Value::as_str).map(str::to_string),
+        context: raw
+            .get("context")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
 }
 
@@ -165,17 +180,30 @@ struct BuildCache {
     checked: Option<Instant>,
 }
 
-static BUILD: LazyLock<Mutex<BuildCache>> =
-    LazyLock::new(|| Mutex::new(BuildCache { key: String::new(), id: String::new(), checked: None }));
+static BUILD: LazyLock<Mutex<BuildCache>> = LazyLock::new(|| {
+    Mutex::new(BuildCache {
+        key: String::new(),
+        id: String::new(),
+        checked: None,
+    })
+});
 static LIVE_DIR: LazyLock<Option<PathBuf>> = LazyLock::new(live_source_dir);
 
-fn collect(dir: &std::path::Path, root: &std::path::Path, into: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
+fn collect(
+    dir: &std::path::Path,
+    root: &std::path::Path,
+    into: &mut Vec<(String, PathBuf)>,
+) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {
             collect(&path, root, into)?;
         } else if path.extension().is_some_and(|e| e == "luau") {
-            let rel = path.strip_prefix(root).unwrap_or(&path).to_string_lossy().replace('\\', "/");
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
             into.push((rel, path));
         }
     }
@@ -189,7 +217,10 @@ fn hash_sources(dir: &std::path::Path, cache: &mut BuildCache) -> std::io::Resul
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut key = String::new();
     for (name, path) in &files {
-        let mtime = std::fs::metadata(path)?.modified()?.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        let mtime = std::fs::metadata(path)?
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
         key.push_str(&format!("{name}:{}|", mtime.as_nanos()));
     }
     if key == cache.key {
@@ -199,7 +230,11 @@ fn hash_sources(dir: &std::path::Path, cache: &mut BuildCache) -> std::io::Resul
     for (name, path) in &files {
         hash.update(name.as_bytes());
         hash.update(b"\n");
-        hash.update(std::fs::read_to_string(path)?.replace("\r\n", "\n").as_bytes());
+        hash.update(
+            std::fs::read_to_string(path)?
+                .replace("\r\n", "\n")
+                .as_bytes(),
+        );
         hash.update(b"\n");
     }
     let digest = hash.finalize();
@@ -214,7 +249,10 @@ pub fn expected_plugin_build_id() -> String {
         return EMBEDDED_BUILD_ID.trim().to_string();
     };
     let mut cache = BUILD.lock();
-    if cache.checked.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+    if cache
+        .checked
+        .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+    {
         return cache.id.clone();
     }
     cache.checked = Some(Instant::now());
@@ -254,7 +292,9 @@ pub fn plugin_staleness_notice(reported: Option<&str>) -> Option<String> {
     let key = reported.unwrap_or("unknown").to_string();
     let mut announced = ANNOUNCED.lock();
     if announced.contains(&key) {
-        return Some(format!("Plugin is still the stale build {key} (already explained in this session)."));
+        return Some(format!(
+            "Plugin is still the stale build {key} (already explained in this session)."
+        ));
     }
     announced.insert(key);
     Some(warning)

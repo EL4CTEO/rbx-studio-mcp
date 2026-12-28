@@ -7,23 +7,24 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-mod session;
-mod discover;
-mod scripts;
-pub mod instances;
-mod exec;
-mod perf;
-pub mod playtest;
-mod screenshot;
-mod controls;
-mod reference;
+mod assets;
 mod build;
 mod character;
-mod world;
-mod universe;
+mod controls;
 mod data;
-mod sync;
+mod discover;
+mod exec;
+pub mod instances;
+mod perf;
+pub mod playtest;
+mod reference;
+mod screenshot;
+mod scripts;
+mod session;
 mod studio_json;
+mod sync;
+mod universe;
+mod world;
 
 pub fn all() -> Vec<Tool> {
     let mut tools = Vec::new();
@@ -40,6 +41,7 @@ pub fn all() -> Vec<Tool> {
     tools.extend(build::tools());
     tools.extend(character::tools());
     tools.extend(world::tools());
+    tools.extend(assets::tools());
     tools.extend(universe::tools());
     tools.extend(data::tools());
     tools.extend(sync::tools());
@@ -58,14 +60,15 @@ pub mod d {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
-#[schemars(description = "concise: compact identity. standard: selected facts. full: all readable properties for inspect; tree/find use the same columns as standard.")]
+#[schemars(
+    description = "concise: compact identity. standard: selected facts. full: all readable properties for inspect; tree/find use the same columns as standard."
+)]
 pub enum Detail {
     Concise,
     #[default]
     Standard,
     Full,
 }
-
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -108,14 +111,34 @@ pub fn page_limit_schema(generator: &mut schemars::SchemaGenerator) -> schemars:
 
 pub const STUDIO_DOC: &str = "Target Studio; omit for the active one.";
 
-pub async fn call(ctx: &Ctx, op: &str, params: Value, studio: Option<&str>, timeout_ms: Option<f64>) -> Result<Value> {
+pub async fn call(
+    ctx: &Ctx,
+    op: &str,
+    params: Value,
+    studio: Option<&str>,
+    timeout_ms: Option<f64>,
+) -> Result<Value> {
     ctx.bridge.call(op, params, studio, timeout_ms).await
 }
 
 /// A read that can be pointed at the playtest client instead of the session.
-pub async fn read_call(ctx: &Ctx, op: &str, params: Value, target: &ReadTarget, studio: Option<&str>, timeout_ms: f64) -> Result<Value> {
+pub async fn read_call(
+    ctx: &Ctx,
+    op: &str,
+    params: Value,
+    target: &ReadTarget,
+    studio: Option<&str>,
+    timeout_ms: f64,
+) -> Result<Value> {
     if target.target == ReadSide::Client {
-        call(ctx, "client.read", json!({ "op": op, "params": params, "player": target.player }), studio, Some(timeout_ms)).await
+        call(
+            ctx,
+            "client.read",
+            json!({ "op": op, "params": params, "player": target.player }),
+            studio,
+            Some(timeout_ms),
+        )
+        .await
     } else {
         call(ctx, op, params, studio, Some(timeout_ms)).await
     }
@@ -123,8 +146,17 @@ pub async fn read_call(ctx: &Ctx, op: &str, params: Value, target: &ReadTarget, 
 
 /// Joins the non-empty notes with a separator, or None.
 pub fn join_notes<I: IntoIterator<Item = Option<String>>>(parts: I, sep: &str) -> Option<String> {
-    let kept: Vec<String> = parts.into_iter().flatten().filter(|s| !s.is_empty()).collect();
+    let kept: Vec<String> = parts
+        .into_iter()
+        .flatten()
+        .filter(|s| !s.is_empty())
+        .collect();
     (!kept.is_empty()).then(|| kept.join(sep))
+}
+
+/// The strings of an array field; empty when it is missing.
+pub fn strs(v: &Value, key: &str) -> Vec<String> {
+    arr_of(v, key).iter().map(|x| disp(Some(x))).collect()
 }
 
 pub fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -132,11 +164,17 @@ pub fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 pub fn u64_of(v: &Value, key: &str) -> u64 {
-    v.get(key).and_then(Value::as_f64).map(|f| f.max(0.0) as u64).unwrap_or(0)
+    v.get(key)
+        .and_then(Value::as_f64)
+        .map(|f| f.max(0.0) as u64)
+        .unwrap_or(0)
 }
 
 pub fn arr_of<'a>(v: &'a Value, key: &str) -> &'a [Value] {
-    v.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+    v.get(key)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
 }
 
 /// Milliseconds since the epoch as an ISO 8601 UTC timestamp.
@@ -159,7 +197,6 @@ pub fn iso(ms: u64) -> String {
     let y = if mo <= 2 { y + 1 } else { y };
     format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{s:02}.{millis:03}Z")
 }
-
 
 /// `String(value)` as JavaScript prints it: strings bare, numbers without `.0`.
 pub fn disp(v: Option<&Value>) -> String {
@@ -188,20 +225,52 @@ mod tests {
         let mut names = std::collections::BTreeSet::new();
         for tool in &tools {
             assert!(names.insert(tool.name), "{} is registered twice", tool.name);
-            assert!(!tool.description.trim().is_empty(), "{} has no description", tool.name);
-            assert_eq!(tool.schema["type"], "object", "{} schema is not an object", tool.name);
+            assert!(
+                !tool.description.trim().is_empty(),
+                "{} has no description",
+                tool.name
+            );
+            assert_eq!(
+                tool.schema["type"], "object",
+                "{} schema is not an object",
+                tool.name
+            );
             // Gemini and Vertex reject tool lists containing $ref.
-            assert!(!has_key(&tool.schema, "$ref"), "{} schema uses $ref", tool.name);
+            assert!(
+                !has_key(&tool.schema, "$ref"),
+                "{} schema uses $ref",
+                tool.name
+            );
         }
+    }
+
+    /// Every conversation pays for this list before its first call.
+    #[test]
+    fn the_tool_list_stays_within_its_budget() {
+        let size: usize = super::all()
+            .iter()
+            .map(|t| t.listing().to_string().len())
+            .sum();
+        assert!(
+            size < 112_000,
+            "the tool list is {size} characters: shorten a description before raising the budget"
+        );
     }
 
     #[test]
     fn readme_tool_count_is_current() {
         let readme = include_str!("../../../README.md");
         let count = super::all().len();
-        assert!(readme.contains(&format!("{count} tools")), "README does not say \"{count} tools\"");
+        assert!(
+            readme.contains(&format!("{count} tools")),
+            "README does not say \"{count} tools\""
+        );
         for tool in super::all() {
-            assert!(readme.contains(&format!("`{}`", tool.name)), "README does not list `{}`", tool.name);
+            assert!(
+                readme.contains(&format!("`{}`", tool.name)),
+                "README does not list `{}`",
+                tool.name
+            );
         }
     }
 }

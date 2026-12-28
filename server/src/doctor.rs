@@ -2,7 +2,10 @@
 //! Every check ends in an instruction rather than a verdict.
 
 use crate::bridge::{http_client, probe_owner};
-use crate::protocol::{CLIENT_HEADER, EMBEDDED_BUILD_ID, PROTOCOL_VERSION, StudioSession, VERSION, expected_plugin_build_id};
+use crate::protocol::{
+    CLIENT_HEADER, EMBEDDED_BUILD_ID, PROTOCOL_VERSION, StudioSession, VERSION,
+    expected_plugin_build_id,
+};
 use serde::Deserialize;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -21,7 +24,11 @@ pub struct Check {
 }
 
 fn check(status: Status, title: impl Into<String>, detail: impl Into<String>) -> Check {
-    Check { status, title: title.into(), detail: detail.into() }
+    Check {
+        status,
+        title: title.into(),
+        detail: detail.into(),
+    }
 }
 
 /// Studio's per-user plugin directory, which differs per platform.
@@ -29,11 +36,21 @@ pub fn plugins_dir() -> Option<PathBuf> {
     if cfg!(windows) {
         let local = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
-            .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("AppData").join("Local"));
+            .unwrap_or_else(|| {
+                dirs::home_dir()
+                    .unwrap_or_default()
+                    .join("AppData")
+                    .join("Local")
+            });
         return Some(local.join("Roblox").join("Plugins"));
     }
     if cfg!(target_os = "macos") {
-        return Some(dirs::home_dir()?.join("Documents").join("Roblox").join("Plugins"));
+        return Some(
+            dirs::home_dir()?
+                .join("Documents")
+                .join("Roblox")
+                .join("Plugins"),
+        );
     }
     None
 }
@@ -58,7 +75,10 @@ fn check_plugin_file() -> Check {
         return check(
             Status::Bad,
             "Studio plugin",
-            format!("Not installed. No file at {}.\n  Fix: npx -y @el4cteo/rbx-studio-mcp --install-plugin", file.display()),
+            format!(
+                "Not installed. No file at {}.\n  Fix: npx -y @el4cteo/rbx-studio-mcp --install-plugin",
+                file.display()
+            ),
         );
     };
     let expected = expected_plugin_build_id();
@@ -70,7 +90,45 @@ fn check_plugin_file() -> Check {
                 "Installed build {id} differs from this server's {expected}.\n  Fix: npx -y @el4cteo/rbx-studio-mcp --install-plugin, then restart Studio."
             ),
         ),
-        _ => check(Status::Ok, "Studio plugin", format!("Installed at {}", file.display())),
+        _ => check(
+            Status::Ok,
+            "Studio plugin",
+            format!("Installed at {}", file.display()),
+        ),
+    }
+}
+
+async fn check_luau() -> Check {
+    use crate::sync::checker::{Checker, find, version};
+    match find() {
+        Some(Checker::Lsp(path)) => match version(&path).await {
+            Some(v) => check(
+                Status::Ok,
+                "Luau checker",
+                format!("luau-lsp {v} at {}", path.display()),
+            ),
+            None => check(
+                Status::Warn,
+                "Luau checker",
+                format!(
+                    "{} does not start, so `sync` cannot check scripts.",
+                    path.display()
+                ),
+            ),
+        },
+        Some(Checker::Analyze(path)) => check(
+            Status::Warn,
+            "Luau checker",
+            format!(
+                "Only luau-analyze ({}): syntax is checked, types are not.",
+                path.display()
+            ),
+        ),
+        None => check(
+            Status::Warn,
+            "Luau checker",
+            "No luau-lsp found, so `sync` pushes scripts unchecked.\n  Fix: use the npm package, which includes it, or install luau-lsp.",
+        ),
     }
 }
 
@@ -87,9 +145,16 @@ async fn check_port(port: u16) -> Check {
             let drift = if owner.protocol_version == PROTOCOL_VERSION {
                 String::new()
             } else {
-                format!("\n  Protocol {} vs this build's {PROTOCOL_VERSION}.", owner.protocol_version)
+                format!(
+                    "\n  Protocol {} vs this build's {PROTOCOL_VERSION}.",
+                    owner.protocol_version
+                )
             };
-            check(Status::Ok, format!("Bridge on 127.0.0.1:{port}"), format!("Answering, owned by pid {}.{drift}", owner.pid))
+            check(
+                Status::Ok,
+                format!("Bridge on 127.0.0.1:{port}"),
+                format!("Answering, owned by pid {}.{drift}", owner.pid),
+            )
         }
     }
 }
@@ -113,14 +178,16 @@ async fn check_studios(port: u16) -> Vec<Check> {
             .ok()
     }
     .await;
-    let Some(sessions) = sessions else { return vec![] };
+    let Some(sessions) = sessions else {
+        return vec![];
+    };
     if sessions.list.is_empty() {
         return vec![check(
             Status::Bad,
             "Studio sessions",
             "The bridge is up but no Studio is connected.\n  Open Studio. If it is already open, click the \
              Studio MCP toolbar button and check the console panel; use its reconnect button.\n  If Studio \
-             asked for permission to reach 127.0.0.1, it must be allowed.",
+             asked for permission to reach localhost, it must be allowed.",
         )];
     }
     let built = expected_plugin_build_id();
@@ -154,9 +221,13 @@ pub async fn collect_checks(port: u16) -> Vec<Check> {
     let mut checks = vec![check(
         Status::Ok,
         "Server",
-        format!("rbx-studio-mcp {VERSION} (native), plugin build {}", EMBEDDED_BUILD_ID.trim()),
+        format!(
+            "rbx-studio-mcp {VERSION} (native), plugin build {}",
+            EMBEDDED_BUILD_ID.trim()
+        ),
     )];
     checks.push(check_plugin_file());
+    checks.push(check_luau().await);
     checks.push(check_port(port).await);
     checks.extend(check_studios(port).await);
     checks
@@ -169,7 +240,10 @@ pub async fn run(port: u16) -> i32 {
         Status::Warn => "WARN",
         Status::Bad => "FAIL",
     };
-    let lines: Vec<String> = checks.iter().map(|c| format!("[{}] {}\n  {}", mark(c.status), c.title, c.detail)).collect();
+    let lines: Vec<String> = checks
+        .iter()
+        .map(|c| format!("[{}] {}\n  {}", mark(c.status), c.title, c.detail))
+        .collect();
     let bad = checks.iter().filter(|c| c.status == Status::Bad).count();
     let warn = checks.iter().filter(|c| c.status == Status::Warn).count();
     println!(

@@ -99,11 +99,17 @@ impl Server {
     }
 
     fn fail(&self, id: Value, code: i64, message: &str) {
-        self.send(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }));
+        self.send(
+            json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } }),
+        );
     }
 
     fn handle(self: &Arc<Self>, message: Value) {
-        let method = message.get("method").and_then(Value::as_str).unwrap_or("").to_string();
+        let method = message
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let id = message.get("id").cloned();
         let params = message.get("params").cloned().unwrap_or(Value::Null);
 
@@ -113,9 +119,10 @@ impl Server {
                 "notifications/initialized" => self.initialized(),
                 "notifications/cancelled" => {
                     if let Some(req) = params.get("requestId")
-                        && let Some(handle) = self.running.lock().remove(&id_key(req)) {
-                            handle.abort();
-                        }
+                        && let Some(handle) = self.running.lock().remove(&id_key(req))
+                    {
+                        handle.abort();
+                    }
                 }
                 _ => {}
             }
@@ -127,12 +134,27 @@ impl Server {
 
         match method.as_str() {
             "initialize" => {
-                let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or(SUPPORTED[0]);
-                let version = SUPPORTED.iter().find(|v| **v == asked).copied().unwrap_or(SUPPORTED[0]);
+                let asked = params
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .unwrap_or(SUPPORTED[0]);
+                let version = SUPPORTED
+                    .iter()
+                    .find(|v| **v == asked)
+                    .copied()
+                    .unwrap_or(SUPPORTED[0]);
                 if let Some(info) = params.get("clientInfo") {
                     *self.client.lock() = Some(ClientDescription {
-                        name: info.get("name").and_then(Value::as_str).unwrap_or("unknown").to_string(),
-                        version: info.get("version").and_then(Value::as_str).unwrap_or("").to_string(),
+                        name: info
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown")
+                            .to_string(),
+                        version: info
+                            .get("version")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                     });
                 }
                 self.reply(
@@ -157,14 +179,23 @@ impl Server {
             }
             "resources/templates/list" => self.reply(id, json!({ "resourceTemplates": [] })),
             "resources/read" => {
-                let uri = params.get("uri").and_then(Value::as_str).unwrap_or("").to_string();
+                let uri = params
+                    .get("uri")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 let Some(resource) = RESOURCES.iter().find(|r| r.uri == uri) else {
                     return self.fail(id, -32002, &format!("Resource {uri} not found"));
                 };
                 let this = self.clone();
                 tokio::spawn(async move {
                     // Resources have nowhere to put an error, so it becomes the content.
-                    let text = match this.ctx.bridge.call(resource.op, (resource.params)(), None, None).await {
+                    let text = match this
+                        .ctx
+                        .bridge
+                        .call(resource.op, (resource.params)(), None, None)
+                        .await
+                    {
                         Ok(v) => stringify(&v),
                         Err(e) => stringify(&json!({ "unavailable": e.full_message() })),
                     };
@@ -178,7 +209,10 @@ impl Server {
     }
 
     fn initialized(self: &Arc<Self>) {
-        let about = self.client.lock().clone().unwrap_or(ClientDescription { name: "unknown".into(), version: String::new() });
+        let about = self.client.lock().clone().unwrap_or(ClientDescription {
+            name: "unknown".into(),
+            version: String::new(),
+        });
         self.ctx.bridge.describe(about);
         // Loaded while the agent reads the tool list, so the first inspect does not pay for it.
         tokio::spawn(async {
@@ -188,11 +222,18 @@ impl Server {
     }
 
     fn call_tool(self: &Arc<Self>, id: Value, params: Value) {
-        let name = params.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let name = params
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         if !self.tools.contains_key(name.as_str()) {
             return self.fail(id, -32602, &format!("Tool {name} not found"));
         }
-        let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
         let token = params.pointer("/_meta/progressToken").cloned();
         let this = self.clone();
         let key = id_key(&id);
@@ -270,13 +311,20 @@ pub async fn serve(bridge: Arc<StudioBridge>, tools: Vec<Tool>) {
         client: Mutex::new(None),
     });
 
-    let mut lines = BufReader::with_capacity(1 << 16, tokio::io::stdin()).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
-        let line = line.trim();
+    let mut stdin = BufReader::with_capacity(1 << 16, tokio::io::stdin());
+    let mut bytes = Vec::new();
+    // Bytes, not `lines()`: that ends the session on the first invalid character.
+    while stdin
+        .read_until(b'\n', &mut bytes)
+        .await
+        .is_ok_and(|n| n > 0)
+    {
+        let line = String::from_utf8_lossy(&bytes).trim().to_string();
+        bytes.clear();
         if line.is_empty() {
             continue;
         }
-        match serde_json::from_str::<Value>(line) {
+        match serde_json::from_str::<Value>(&line) {
             Ok(Value::Array(batch)) => batch.into_iter().for_each(|m| server.handle(m)),
             Ok(message) => server.handle(message),
             Err(_) => server.send(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": "Parse error" } })),

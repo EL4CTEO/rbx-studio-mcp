@@ -2,7 +2,7 @@
 --[[
 	Thin HttpService wrapper.
 
-	Plugins reach 127.0.0.1 through a per-plugin permission grant rather than the
+	Plugins reach localhost through a per-plugin permission grant rather than the
 	experience-wide "Allow HTTP Requests" setting, so the first request after
 	install pops a permission dialog. That failure mode is turned into a message
 	the user can act on instead of a raw Luau error.
@@ -88,7 +88,7 @@ function Net.explain(message: string): string
 
 	if string.find(lowered, "not enabled") or string.find(lowered, "permission") then
 		return "Studio blocked the request. Open Plugins -> Manage Plugins, find "
-			.. "Studio MCP, and allow it to reach 127.0.0.1."
+			.. "Studio MCP, and allow it to reach localhost."
 	end
 	if
 		string.find(lowered, "connectfail")

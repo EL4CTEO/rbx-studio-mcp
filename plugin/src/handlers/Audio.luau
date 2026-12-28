@@ -424,8 +424,7 @@ end
 --[[
 	Text to speech, generated once in Studio and saved as an audio asset.
 
-	`AssetService:CreateAssetAsync` accepts an `AudioTextToSpeech` since the
-	Studio beta of Oct 2026. The point over a live AudioTextToSpeech is that the
+	`AssetService:CreateAssetAsync` accepts an `AudioTextToSpeech`. The point over a live AudioTextToSpeech is that the
 	asset plays instantly and costs no play-time requests against the per-player
 	rate limit. Only Text, VoiceId, Pitch and Speed are read by the asset
 	service, so those are the only knobs offered.
@@ -475,7 +474,7 @@ function Audio.speech(params: { [string]: any }): { [string]: any }
 				string.format("lines[%d] could not be made: %s", index, why),
 				if #ids > 0
 					then string.format("Lines before it were made: %s", table.concat(ids, ", "))
-					else "Text-to-speech asset creation is a Studio beta: enable it under File > Beta Features, and check the VoiceId."
+					else "Ask the user to turn on File > Studio Settings > Advanced > Allow Local Plugins To Create Assets, and check the VoiceId."
 			)
 		end
 		table.insert(made, {

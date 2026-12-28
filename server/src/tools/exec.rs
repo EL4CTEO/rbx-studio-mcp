@@ -75,7 +75,9 @@ async fn execute_luau(ctx: Arc<Ctx>, a: ExecArgs) -> Result<ToolResult> {
     let studio = a.studio_id.as_deref();
     if let Some(id) = &a.result_id {
         if a.source.is_some() || a.target == ExecTarget::Live {
-            return Err(ToolError::bad_params("Result retrieval requires source to be omitted and target studio or client."));
+            return Err(ToolError::bad_params(
+                "Result retrieval requires source to be omitted and target studio or client.",
+            ));
         }
         let result = call(
             &ctx,
@@ -91,7 +93,9 @@ async fn execute_luau(ctx: Arc<Ctx>, a: ExecArgs) -> Result<ToolResult> {
         return Ok(json(&result, None));
     }
     let Some(source) = a.source.as_deref() else {
-        return Err(ToolError::bad_params("Provide source to execute, or resultId to retrieve retained output."));
+        return Err(ToolError::bad_params(
+            "Provide source to execute, or resultId to retrieve retained output.",
+        ));
     };
     if a.target == ExecTarget::Live {
         if a.confirm != Some(true) {
@@ -114,11 +118,22 @@ async fn execute_luau(ctx: Arc<Ctx>, a: ExecArgs) -> Result<ToolResult> {
             },
         )
         .await?;
-        let result = cloud::luau::run(&credentials, &universe, &place, source, a.timeout_seconds.unwrap_or(30) as u64).await?;
+        let result = cloud::luau::run(
+            &credentials,
+            &universe,
+            &place,
+            source,
+            a.timeout_seconds.unwrap_or(30) as u64,
+        )
+        .await?;
         return Ok(json(&result, None));
     }
 
-    let timeout = if a.target == ExecTarget::Client { (a.timeout_seconds.unwrap_or(30) as f64 + 10.0) * 1000.0 } else { 60_000.0 };
+    let timeout = if a.target == ExecTarget::Client {
+        (a.timeout_seconds.unwrap_or(30) as f64 + 10.0) * 1000.0
+    } else {
+        60_000.0
+    };
     let r = call(
         &ctx,
         "exec.run",
@@ -134,31 +149,50 @@ async fn execute_luau(ctx: Arc<Ctx>, a: ExecArgs) -> Result<ToolResult> {
     if !output.is_empty() {
         let lines: Vec<String> = output
             .iter()
-            .map(|l| format!("  [{}] {}", str_of(l, "level").unwrap_or(""), str_of(l, "message").unwrap_or("")))
+            .map(|l| {
+                format!(
+                    "  [{}] {}",
+                    str_of(l, "level").unwrap_or(""),
+                    str_of(l, "message").unwrap_or("")
+                )
+            })
             .collect();
         parts.push(format!("Output:\n{}", lines.join("\n")));
     }
     if ok {
         let returned = arr_of(&r, "returned");
         if !returned.is_empty() {
-            let single = if returned.len() == 1 { returned[0].clone() } else { Value::Array(returned.to_vec()) };
+            let single = if returned.len() == 1 {
+                returned[0].clone()
+            } else {
+                Value::Array(returned.to_vec())
+            };
             parts.push(format!("Returned:\n{}", stringify(&single)));
         }
         if parts.is_empty() {
             parts.push("Ran successfully. Nothing was printed or returned.".into());
         }
     } else {
-        parts.push(format!("Error: {}", str_of(&r, "error").unwrap_or("unknown")));
+        parts.push(format!(
+            "Error: {}",
+            str_of(&r, "error").unwrap_or("unknown")
+        ));
     }
     if let Some(context) = str_of(&r, "context") {
-        let vm = str_of(&r, "vm").map(str::to_string).or_else(|| (context == "client").then(|| "client".to_string()));
-        let identity = str_of(&r, "identity").map(str::to_string).or_else(|| match vm.as_deref() {
-            Some("client") => Some("script".into()),
-            other => other.map(str::to_string),
-        });
+        let vm = str_of(&r, "vm")
+            .map(str::to_string)
+            .or_else(|| (context == "client").then(|| "client".to_string()));
+        let identity = str_of(&r, "identity")
+            .map(str::to_string)
+            .or_else(|| match vm.as_deref() {
+                Some("client") => Some("script".into()),
+                other => other.map(str::to_string),
+            });
         parts.push(format!(
             "Context: {context}{}{}",
-            str_of(&r, "player").map(|p| format!(" ({p})")).unwrap_or_default(),
+            str_of(&r, "player")
+                .map(|p| format!(" ({p})"))
+                .unwrap_or_default(),
             match vm {
                 Some(vm) => format!("; VM={vm}, identity={}.", identity.unwrap_or_default()),
                 None => ".".into(),
@@ -170,7 +204,10 @@ async fn execute_luau(ctx: Arc<Ctx>, a: ExecArgs) -> Result<ToolResult> {
             "Preview truncated. Retained resultId=\"{id}\" for 120s. Retrieve with source omitted; resultPath defaults to [\"returned\",1]."
         );
         if r.get("retainedTruncated") == Some(&Value::Bool(true)) {
-            line.push_str(&format!(" Retention limit reached at: {}.", to_flat(r.get("omittedPaths").unwrap_or(&Value::Null))));
+            line.push_str(&format!(
+                " Retention limit reached at: {}.",
+                to_flat(r.get("omittedPaths").unwrap_or(&Value::Null))
+            ));
         }
         let not_retained = u64_of(&r, "outputNotRetained");
         if not_retained > 0 {
@@ -183,13 +220,20 @@ async fn execute_luau(ctx: Arc<Ctx>, a: ExecArgs) -> Result<ToolResult> {
     }
     let dropped = u64_of(&r, "outputDropped");
     if dropped > 0 {
-        parts.push(format!("[{dropped} more printed lines left out; print less, or return a summary]"));
+        parts.push(format!(
+            "[{dropped} more printed lines left out; print less, or return a summary]"
+        ));
     }
     let returns = u64_of(&r, "returnsDropped");
     if returns > 0 {
         parts.push(format!("[{returns} more return values left out]"));
     }
-    parts.push(format!("({}ms)", r.get("milliseconds").map(to_flat).unwrap_or_else(|| "0".into())));
+    parts.push(format!(
+        "({}ms)",
+        r.get("milliseconds")
+            .map(to_flat)
+            .unwrap_or_else(|| "0".into())
+    ));
     let body = parts.join("\n\n");
     Ok(if ok { text(body) } else { error_text(body) })
 }
@@ -215,13 +259,23 @@ struct Snapshots {
     counter: u64,
 }
 
-static SNAPSHOTS: LazyLock<Mutex<Snapshots>> =
-    LazyLock::new(|| Mutex::new(Snapshots { order: vec![], map: HashMap::new(), counter: 0 }));
+static SNAPSHOTS: LazyLock<Mutex<Snapshots>> = LazyLock::new(|| {
+    Mutex::new(Snapshots {
+        order: vec![],
+        map: HashMap::new(),
+        counter: 0,
+    })
+});
 
 fn store_snapshot(response: &Value, scope: String) -> Arc<Snapshot> {
     let now = crate::protocol::now_ms();
     let mut s = SNAPSHOTS.lock();
-    let expired: Vec<String> = s.map.values().filter(|x| now - x.taken_at > SNAPSHOT_TTL_MS).map(|x| x.id.clone()).collect();
+    let expired: Vec<String> = s
+        .map
+        .values()
+        .filter(|x| now - x.taken_at > SNAPSHOT_TTL_MS)
+        .map(|x| x.id.clone())
+        .collect();
     for id in expired {
         s.map.remove(&id);
         s.order.retain(|o| o != &id);
@@ -259,20 +313,38 @@ struct UiDiff<'a> {
 }
 
 fn diff_snapshots<'a>(before: &'a Snapshot, after: &'a Snapshot) -> UiDiff<'a> {
-    let old: HashMap<&str, &Value> = before.elements.iter().map(|e| (str_of(e, "path").unwrap_or(""), e)).collect();
+    let old: HashMap<&str, &Value> = before
+        .elements
+        .iter()
+        .map(|e| (str_of(e, "path").unwrap_or(""), e))
+        .collect();
     let mut seen = BTreeSet::new();
-    let mut diff = UiDiff { added: vec![], removed: vec![], changed: vec![], unchanged: 0 };
+    let mut diff = UiDiff {
+        added: vec![],
+        removed: vec![],
+        changed: vec![],
+        unchanged: 0,
+    };
     let empty = Map::new();
     for element in &after.elements {
         let path = str_of(element, "path").unwrap_or("");
         let class = str_of(element, "className").unwrap_or("");
-        let Some(prev) = old.get(path).filter(|p| str_of(p, "className") == Some(class)) else {
+        let Some(prev) = old
+            .get(path)
+            .filter(|p| str_of(p, "className") == Some(class))
+        else {
             diff.added.push(element);
             continue;
         };
         seen.insert(path);
-        let a = prev.get("props").and_then(Value::as_object).unwrap_or(&empty);
-        let b = element.get("props").and_then(Value::as_object).unwrap_or(&empty);
+        let a = prev
+            .get("props")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let b = element
+            .get("props")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
         let names: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
         let changes: Vec<(String, Option<Value>, Option<Value>)> = names
             .into_iter()
@@ -282,10 +354,18 @@ fn diff_snapshots<'a>(before: &'a Snapshot, after: &'a Snapshot) -> UiDiff<'a> {
         if changes.is_empty() {
             diff.unchanged += 1;
         } else {
-            diff.changed.push(UiChange { path: path.into(), class: class.into(), changes });
+            diff.changed.push(UiChange {
+                path: path.into(),
+                class: class.into(),
+                changes,
+            });
         }
     }
-    diff.removed = before.elements.iter().filter(|e| !seen.contains(str_of(e, "path").unwrap_or(""))).collect();
+    diff.removed = before
+        .elements
+        .iter()
+        .filter(|e| !seen.contains(str_of(e, "path").unwrap_or("")))
+        .collect();
     diff
 }
 
@@ -308,13 +388,21 @@ fn render_diff(diff: &UiDiff, limit: usize) -> String {
     if !diff.removed.is_empty() {
         lines.push(format!("REMOVED ({})", diff.removed.len()));
         for e in diff.removed.iter().take(take(diff.removed.len())) {
-            lines.push(format!("  {} ({})", str_of(e, "path").unwrap_or(""), str_of(e, "className").unwrap_or("")));
+            lines.push(format!(
+                "  {} ({})",
+                str_of(e, "path").unwrap_or(""),
+                str_of(e, "className").unwrap_or("")
+            ));
         }
     }
     if !diff.added.is_empty() {
         lines.push(format!("ADDED ({})", diff.added.len()));
         for e in diff.added.iter().take(take(diff.added.len())) {
-            lines.push(format!("  {} ({})", str_of(e, "path").unwrap_or(""), str_of(e, "className").unwrap_or("")));
+            lines.push(format!(
+                "  {} ({})",
+                str_of(e, "path").unwrap_or(""),
+                str_of(e, "className").unwrap_or("")
+            ));
         }
     }
     if !diff.changed.is_empty() {
@@ -328,7 +416,10 @@ fn render_diff(diff: &UiDiff, limit: usize) -> String {
     }
     let total = diff.removed.len() + diff.added.len() + diff.changed.len();
     if total > limit {
-        lines.push(format!("[{} more elements left out; narrow `path`.]", total - limit));
+        lines.push(format!(
+            "[{} more elements left out; narrow `path`.]",
+            total - limit
+        ));
     }
     lines.join("\n")
 }
@@ -428,26 +519,56 @@ struct ViewArgs {
 }
 
 fn screen_label(screen: &str, device: Option<&str>) -> String {
-    format!("{screen}{}", device.map(|d| format!(" {d}")).unwrap_or_default())
+    format!(
+        "{screen}{}",
+        device.map(|d| format!(" {d}")).unwrap_or_default()
+    )
 }
 
 async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
     let studio = a.studio_id.as_deref();
     let client = a.read.target == ReadSide::Client;
-    if client && !matches!(a.op, ViewOp::Ui | ViewOp::Uisnap | ViewOp::Raycast | ViewOp::Pick) {
-        return Err(ToolError::new("BAD_TARGET", "Client viewport reads support ui, uisnap, raycast and pick."));
+    if client
+        && !matches!(
+            a.op,
+            ViewOp::Ui | ViewOp::Uisnap | ViewOp::Raycast | ViewOp::Pick
+        )
+    {
+        return Err(ToolError::new(
+            "BAD_TARGET",
+            "Client viewport reads support ui, uisnap, raycast and pick.",
+        ));
     }
     match a.op {
         ViewOp::Pick => {
-            let (Some(x), Some(y)) = (a.x, a.y) else { return Err(ToolError::bad_params("pick requires normalized x and y.")) };
-            let r = read_call(&ctx, "viewport.pick", json!({ "x": x, "y": y, "maxDistance": a.max_distance, "ignore": a.ignore }), &a.read, studio, 30_000.0).await?;
+            let (Some(x), Some(y)) = (a.x, a.y) else {
+                return Err(ToolError::bad_params("pick requires normalized x and y."));
+            };
+            let r = read_call(
+                &ctx,
+                "viewport.pick",
+                json!({ "x": x, "y": y, "maxDistance": a.max_distance, "ignore": a.ignore }),
+                &a.read,
+                studio,
+                30_000.0,
+            )
+            .await?;
             Ok(json(&r, a.read.context().as_deref()))
         }
         ViewOp::Focus => {
             if a.path.is_none() && a.at.is_none() {
-                return Ok(error_text("focus needs a `path` to look at, or an `at` position."));
+                return Ok(error_text(
+                    "focus needs a `path` to look at, or an `at` position.",
+                ));
             }
-            let r = call(&ctx, "viewport.focus", json!({ "path": a.path, "at": a.at, "from": a.from, "padding": a.padding }), studio, None).await?;
+            let r = call(
+                &ctx,
+                "viewport.focus",
+                json!({ "path": a.path, "at": a.at, "from": a.from, "padding": a.padding }),
+                studio,
+                None,
+            )
+            .await?;
             Ok(json(&r, Some("Take a `screenshot` to see it.")))
         }
         ViewOp::Camera => {
@@ -455,7 +576,15 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
             Ok(json(&r, None))
         }
         ViewOp::Ui => {
-            let audit = read_call(&ctx, "viewport.ui", json!({ "path": a.path }), &a.read, studio, 45_000.0).await?;
+            let audit = read_call(
+                &ctx,
+                "viewport.ui",
+                json!({ "path": a.path }),
+                &a.read,
+                studio,
+                45_000.0,
+            )
+            .await?;
             let device = str_of(&audit, "device");
             let checked = u64_of(&audit, "checked");
             let where_ = format!(
@@ -463,7 +592,9 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
                 if client { "actual client: " } else { "" },
                 str_of(&audit, "root").unwrap_or(""),
                 str_of(&audit, "screen").unwrap_or(""),
-                device.map(|d| format!(" (emulating {d})")).unwrap_or_default()
+                device
+                    .map(|d| format!(" (emulating {d})"))
+                    .unwrap_or_default()
             );
             let findings = arr_of(&audit, "findings");
             if findings.is_empty() {
@@ -492,23 +623,45 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
                     let rows = &groups[issue];
                     let lines: Vec<String> = rows
                         .iter()
-                        .map(|r| format!("  {} — {}", str_of(r, "path").unwrap_or(""), str_of(r, "detail").unwrap_or("")))
+                        .map(|r| {
+                            format!(
+                                "  {} — {}",
+                                str_of(r, "path").unwrap_or(""),
+                                str_of(r, "detail").unwrap_or("")
+                            )
+                        })
                         .collect();
-                    format!("{} ({})\n{}", issue.to_uppercase(), rows.len(), lines.join("\n"))
+                    format!(
+                        "{} ({})\n{}",
+                        issue.to_uppercase(),
+                        rows.len(),
+                        lines.join("\n")
+                    )
                 })
                 .collect();
-            let mut notes = vec![format!("{checked} visible elements checked, {} hidden skipped, {where_}.", u64_of(&audit, "hidden"))];
+            let mut notes = vec![format!(
+                "{checked} visible elements checked, {} hidden skipped, {where_}.",
+                u64_of(&audit, "hidden")
+            )];
             if device.is_none() {
                 notes.push("Run again after `device op=\"set\"` with a phone — this is the desktop layout.".into());
             }
             let omitted = u64_of(&audit, "omitted");
             if omitted > 0 {
-                notes.push(format!("{omitted} additional findings omitted; narrow path."));
+                notes.push(format!(
+                    "{omitted} additional findings omitted; narrow path."
+                ));
             }
             if audit.get("overlapStopped") == Some(&Value::Bool(true)) {
-                notes.push("Overlap checking stopped early; there were too many sibling pairs.".into());
+                notes.push(
+                    "Overlap checking stopped early; there were too many sibling pairs.".into(),
+                );
             }
-            Ok(text(format!("{}\n\n{}", blocks.join("\n\n"), notes.join(" "))))
+            Ok(text(format!(
+                "{}\n\n{}",
+                blocks.join("\n\n"),
+                notes.join(" ")
+            )))
         }
         ViewOp::Uisnap => {
             let before = match &a.compare_to {
@@ -518,7 +671,9 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
                     None => {
                         return Err(ToolError::hint(
                             "NO_SNAPSHOT",
-                            format!("No UI snapshot {id}. Snapshots last an hour and only the latest 20 are kept."),
+                            format!(
+                                "No UI snapshot {id}. Snapshots last an hour and only the latest 20 are kept."
+                            ),
                             "Take a new one with `viewport op=\"uisnap\"`.",
                         ));
                     }
@@ -530,17 +685,31 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
                 if client { "client" } else { "studio" },
                 a.read.player.as_deref().unwrap_or("")
             );
-            let response = read_call(&ctx, "viewport.uisnap", json!({ "path": a.path }), &a.read, studio, 45_000.0).await?;
+            let response = read_call(
+                &ctx,
+                "viewport.uisnap",
+                json!({ "path": a.path }),
+                &a.read,
+                studio,
+                45_000.0,
+            )
+            .await?;
             let omitted_count = u64_of(&response, "omitted");
             let taken = store_snapshot(&response, scope.clone());
             let where_ = format!(
                 "{} on a {} screen{}",
                 taken.root,
                 taken.screen,
-                taken.device.as_ref().map(|d| format!(" (emulating {d})")).unwrap_or_default()
+                taken
+                    .device
+                    .as_ref()
+                    .map(|d| format!(" (emulating {d})"))
+                    .unwrap_or_default()
             );
             let omitted = if omitted_count > 0 {
-                format!(" {omitted_count} more elements past the limit were not recorded; narrow `path`.")
+                format!(
+                    " {omitted_count} more elements past the limit were not recorded; narrow `path`."
+                )
             } else {
                 String::new()
             };
@@ -554,10 +723,16 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
             };
             let mut notes = Vec::new();
             if before.scope != scope {
-                notes.push(format!("{} was taken in a different session or client; paths may not line up.", before.id));
+                notes.push(format!(
+                    "{} was taken in a different session or client; paths may not line up.",
+                    before.id
+                ));
             }
             if before.root != taken.root {
-                notes.push(format!("{} covered {}, this one {}.", before.id, before.root, taken.root));
+                notes.push(format!(
+                    "{} covered {}, this one {}.",
+                    before.id, before.root, taken.root
+                ));
             }
             if before.screen != taken.screen || before.device != taken.device {
                 notes.push(format!(
@@ -577,7 +752,14 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
                 diff.removed.len(),
                 diff.unchanged
             );
-            let mut parts = vec![summary, if total == 0 { "No differences.".into() } else { render_diff(&diff, 60) }];
+            let mut parts = vec![
+                summary,
+                if total == 0 {
+                    "No differences.".into()
+                } else {
+                    render_diff(&diff, 60)
+                },
+            ];
             parts.extend(notes);
             Ok(text(parts.join("\n\n")))
         }
@@ -594,15 +776,28 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
             )
             .await?;
             let n = |k: &str| m.get(k).map(to_flat).unwrap_or_else(|| "undefined".into());
-            let mut lines = vec![format!("{} x {} px  ({}, {}px)", n("width"), n("height"), str_of(&m, "font").unwrap_or(""), n("size"))];
-            if m.get("wrappedAt").and_then(Value::as_f64).is_some_and(|w| w != 0.0) {
+            let mut lines = vec![format!(
+                "{} x {} px  ({}, {}px)",
+                n("width"),
+                n("height"),
+                str_of(&m, "font").unwrap_or(""),
+                n("size")
+            )];
+            if m.get("wrappedAt")
+                .and_then(Value::as_f64)
+                .is_some_and(|w| w != 0.0)
+            {
                 lines.push(format!("Wrapped at {}px.", n("wrappedAt")));
             }
             if let Some(b) = str_of(&m, "box") {
                 lines.push(if m.get("fits") == Some(&Value::Bool(true)) {
                     format!("Fits inside {b}.")
                 } else {
-                    format!("DOES NOT FIT in {b} — over by {}px wide, {}px tall.", n("overflowX"), n("overflowY"))
+                    format!(
+                        "DOES NOT FIT in {b} — over by {}px wide, {}px tall.",
+                        n("overflowX"),
+                        n("overflowY")
+                    )
                 });
             }
             Ok(text(lines.join("\n")))
@@ -631,7 +826,14 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
             Ok(json(&r, None))
         }
         ViewOp::Select => {
-            let r = call(&ctx, "viewport.select", json!({ "paths": a.paths.unwrap_or_default(), "mode": a.mode }), studio, None).await?;
+            let r = call(
+                &ctx,
+                "viewport.select",
+                json!({ "paths": a.paths.unwrap_or_default(), "mode": a.mode }),
+                studio,
+                None,
+            )
+            .await?;
             let count = u64_of(&r, "count");
             if count == 0 {
                 return Ok(text("Selection cleared."));
@@ -639,7 +841,11 @@ async fn viewport(ctx: Arc<Ctx>, a: ViewArgs) -> Result<ToolResult> {
             Ok(table(
                 &["path", "className"],
                 arr_of(&r, "items"),
-                PageMeta { total: Some(count), more: Some(format!("{count} selected in Studio")), ..Default::default() },
+                PageMeta {
+                    total: Some(count),
+                    more: Some(format!("{count} selected in Studio")),
+                    ..Default::default()
+                },
             ))
         }
     }
@@ -649,72 +855,14 @@ pub fn tools() -> Vec<Tool> {
     vec![
         define(
             spec("execute_luau", "Run Luau in Studio").destructive(true),
-            "Runs Luau in Studio's plugin context and returns whatever it printed, returned, or threw.\n\n\
-             This is the escape hatch. Reach for it only when no dedicated tool fits — `create`, `modify`, `delete`, \
-             `move`, `script_edit` and `find` validate their input, type values from the live API dump, and wrap writes \
-             in an undo recording. Code run here does none of that, so a typo becomes a runtime error instead of a \
-             suggestion, and changes it makes may not be undoable as one step.\n\n\
-             Good uses: reading something no tool exposes, a one-off calculation over many instances, or calling an \
-             engine API the tools do not cover.\n\n\
-             Output printed while it runs is captured and returned, so `print` is a reasonable way to get values out. \
-             `return` works too, including returning a table — it comes back as a structure, not a summary. There is \
-             no timeout for target=\"studio\": an infinite loop will hang Studio until it is force-quit.\n\n\
-             Against a running playtest server, Studio disables `loadstring`, so the code is compiled through a \
-             ModuleScript instead and runs at script identity — plugin-only APIs are unavailable there. When that \
-             happens it is stated in the result rather than left to be inferred from a failure.\n\n\
-             With target=\"studio\", do not use `require` to read live state out of a running game. This runs in the \
-             plugin's own Luau VM with its own module cache, so `require` here returns a second, freshly-initialised \
-             copy of the ModuleScript — its counters and caches read as empty while the real one is running fine, and a \
-             zero is indistinguishable from a genuine zero. Read live state off the DataModel instead (instances, \
-             attributes, properties), or have the game print it and read that with `console`. The result warns when a \
-             call could have hit this.\n\n\
-             `target=\"client\"` runs in the selected player's actual playtest client VM, including its live require \
-             cache. Requires a running playtest server studioId. Output is capped at 200 lines, 10 returns, table depth \
-             4 and 50 entries. The relay is removed on completion or timeout; non-yielding code can still stall the \
-             client. Connections/hooks created by the temporary relay (such as Connect or RenderStepped) do not persist \
-             after the call returns.\n\n\
-             `target=\"live\"` runs the script on Roblox's servers against the PUBLISHED place instead, with no Studio \
-             involved. That is how you read or repair production: a real player's data store entry, what the live game \
-             actually holds, a migration over saved data. Everything the script prints comes back in `logs`.\n\n\
-             BE CAREFUL WITH IT. The Studio path has an undo stack and a place nobody is playing. This one touches live \
-             data and live players, and nothing here can put any of it back — so it needs `confirm: true` and you should \
-             read before you write. Roblox queues it as a task, so expect seconds, not milliseconds, and a `state` of \
-             COMPLETE or FAILED rather than a bare value.",
+            include_str!("descriptions/execute_luau.md"),
             execute_luau,
         ),
         define(
-            spec("viewport", "Viewport and selection").destructive(false).idempotent(true),
-            "Works with the 3D view and the Studio selection.\n\n\
-             `select` sets, extends or shrinks what is highlighted in Studio. Select what you just built or changed — it \
-             shows the user the result, and puts the instance under Studio's own move and scale handles. \
-             `studio_status` reports the current selection; this sets it.\n\n\
-             `focus` aims the Studio camera at an instance and frames it so the whole thing is on screen. This is what \
-             makes `screenshot` worth having: a picture of wherever the camera happened to be answers nothing, while a \
-             picture of the thing you just built answers 'does it look right', which no amount of reading properties \
-             can. Build, focus, screenshot.\n\n\
-             The distance is computed from the subject's size and the camera's field of view, so a doorway and a whole \
-             map both arrive filling a similar share of the frame. `from` changes the angle you view it from, and \
-             `padding` how tightly it is framed.\n\n\
-             `camera` sets or reads the camera directly, for shots framing cannot express — standing inside a room, or \
-             looking along a corridor.\n\n\
-             `raycast` fires a ray through the world and reports the first thing it hits, with position, surface \
-             normal, distance and material. This answers 'what occupies this space', which the data model alone cannot: \
-             use it to find the ground under a spawn point, or check whether a gap is clear before placing something.\n\n\
-             `ui` audits a whole interface for the faults that are invisible in the data model: elements off the side \
-             of the screen, elements covering each other, zero-size elements, text too small to read, and text that \
-             overflows its label. A button positioned off a phone screen has a perfectly correct Position and Size — \
-             nothing about the instance is wrong, it is just somewhere nobody can reach.\n\n\
-             It measures against whatever `device` is currently emulating, so the way to use it is twice: once as-is, \
-             then `device op=\"set\"` a phone and again. Layout is live in edit mode — no playtest needed.\n\n\
-             `textbounds` measures how big a piece of text actually renders. Point it at a TextLabel, TextButton or \
-             TextBox with `path` and it reads that label's own text, font, size and width and answers whether the text \
-             fits inside it. Give `text` and `size` directly and it just measures. There is no other honest way to \
-             answer 'will this label overflow' — character counts ignore the font, and font size is not a width.\n\n\
-             `uisnap` records every UI element under `path` (default StarterGui, or the PlayerGui with \
-             target=\"client\"): layout, absolute position and size, colours, fonts, text, images, strokes, corners and \
-             padding, and returns a snapshot id. Take one before restyling a UI, then call `uisnap` again with \
-             `compareTo` set to that id: the reply lists what was added, removed and changed, property by property, \
-             including what you did not mean to touch. Every call stores a new id, so passes chain.",
+            spec("viewport", "Viewport and selection")
+                .destructive(false)
+                .idempotent(true),
+            include_str!("descriptions/viewport.md"),
             viewport,
         ),
     ]

@@ -18,8 +18,14 @@ const COMPACT_WIDTH: usize = 100;
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Content {
-    Text { text: String },
-    Image { data: String, #[serde(rename = "mimeType")] mime_type: String },
+    Text {
+        text: String,
+    },
+    Image {
+        data: String,
+        #[serde(rename = "mimeType")]
+        mime_type: String,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -31,7 +37,10 @@ pub struct ToolResult {
 impl ToolResult {
     pub fn to_json(&self) -> Value {
         let mut out = Map::new();
-        out.insert("content".into(), serde_json::to_value(&self.content).unwrap_or(Value::Null));
+        out.insert(
+            "content".into(),
+            serde_json::to_value(&self.content).unwrap_or(Value::Null),
+        );
         if self.is_error {
             out.insert("isError".into(), Value::Bool(true));
         }
@@ -56,19 +65,30 @@ impl ToolResult {
 }
 
 pub fn text(body: impl Into<String>) -> ToolResult {
-    ToolResult { content: vec![Content::Text { text: body.into() }], is_error: false }
+    ToolResult {
+        content: vec![Content::Text { text: body.into() }],
+        is_error: false,
+    }
 }
 
 pub fn error_text(body: impl Into<String>) -> ToolResult {
-    ToolResult { content: vec![Content::Text { text: body.into() }], is_error: true }
+    ToolResult {
+        content: vec![Content::Text { text: body.into() }],
+        is_error: true,
+    }
 }
 
 /// An image the model can look at, with the caption it cannot recover from pixels.
 pub fn image(data: String, caption: impl Into<String>, mime_type: &str) -> ToolResult {
     ToolResult {
         content: vec![
-            Content::Image { data, mime_type: mime_type.into() },
-            Content::Text { text: caption.into() },
+            Content::Image {
+                data,
+                mime_type: mime_type.into(),
+            },
+            Content::Text {
+                text: caption.into(),
+            },
         ],
         is_error: false,
     }
@@ -80,16 +100,25 @@ pub fn encode_cursor(offset: u64) -> String {
 
 /// Decodes a page cursor, refusing one this server did not issue.
 pub fn decode_cursor(cursor: Option<&str>) -> Result<u64> {
-    let Some(cursor) = cursor.filter(|c| !c.is_empty()) else { return Ok(0) };
+    let Some(cursor) = cursor.filter(|c| !c.is_empty()) else {
+        return Ok(0);
+    };
     let decoded = URL_SAFE_NO_PAD
         .decode(cursor.trim_end_matches('='))
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok());
-    match decoded.as_deref().map(str::trim).and_then(|s| s.parse::<u64>().ok().filter(|n| n.to_string() == s)) {
+    match decoded
+        .as_deref()
+        .map(str::trim)
+        .and_then(|s| s.parse::<u64>().ok().filter(|n| n.to_string() == s))
+    {
         Some(offset) => Ok(offset),
         None => Err(ToolError::hint(
             "BAD_CURSOR",
-            format!("{} is not a cursor this server issued.", Value::String(cursor.into())),
+            format!(
+                "{} is not a cursor this server issued.",
+                Value::String(cursor.into())
+            ),
             "Cursors are opaque — pass back the exact `nextCursor` string from the \
              previous page, or omit it to start from the beginning.",
         )),
@@ -150,8 +179,49 @@ fn write_flat(value: &Value, out: &mut String) {
 }
 
 fn write_str(out: &mut String, s: &str) {
+    // Nearly every string needs no escaping, and then it needs no copy either.
+    if s.bytes().all(|b| b >= 0x20 && b != b'"' && b != b'\\') {
+        out.push('"');
+        out.push_str(s);
+        out.push('"');
+        return;
+    }
     // serde_json escapes exactly JSON.stringify's set.
     out.push_str(&serde_json::to_string(s).unwrap_or_default());
+}
+
+/// `write_flat`, given up as soon as `out` passes `end` bytes. Says whether it fitted.
+fn write_flat_within(value: &Value, out: &mut String, end: usize) -> bool {
+    match value {
+        Value::Array(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                if !write_flat_within(item, out, end) {
+                    return false;
+                }
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            out.push('{');
+            for (i, (key, item)) in map.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_str(out, key);
+                out.push(':');
+                if !write_flat_within(item, out, end) {
+                    return false;
+                }
+            }
+            out.push('}');
+        }
+        scalar => write_flat(scalar, out),
+    }
+    out.len() <= end
 }
 
 /// JSON for an agent: valid, but a short object or array stays on one line.
@@ -162,12 +232,18 @@ pub fn stringify(value: &Value) -> String {
 }
 
 fn render(node: &Value, indent: &str, prefix: usize, out: &mut String) {
-    let flat = to_flat(node);
-    let compound = matches!(node, Value::Array(_) | Value::Object(_));
-    if !compound || indent.len() + prefix + flat.len() <= COMPACT_WIDTH {
-        out.push_str(&flat);
+    if !matches!(node, Value::Array(_) | Value::Object(_)) {
+        write_flat(node, out);
         return;
     }
+    // Tried in place and stopped at the width: writing every subtree out in full at
+    // every level made a deep tree cost its depth over again.
+    let start = out.len();
+    let width = COMPACT_WIDTH.saturating_sub(indent.len() + prefix);
+    if write_flat_within(node, out, start + width) {
+        return;
+    }
+    out.truncate(start);
     let inner = format!("{indent}  ");
     match node {
         Value::Array(items) => {
@@ -250,7 +326,11 @@ pub fn page(items: &[Value], meta: PageMeta) -> ToolResult {
             kept.push(bounded_value(&items[0]));
             truncated_item = true;
         }
-        body = if truncated_item { to_flat(&Value::Array(kept.clone())) } else { stringify(&Value::Array(kept.clone())) };
+        body = if truncated_item {
+            to_flat(&Value::Array(kept.clone()))
+        } else {
+            stringify(&Value::Array(kept.clone()))
+        };
         while body.len() > budget && kept.len() > 1 {
             kept.pop();
             body = stringify(&Value::Array(kept.clone()));
@@ -278,7 +358,9 @@ pub fn page(items: &[Value], meta: PageMeta) -> ToolResult {
         parts.push(format!("\n[showing {shown} of {total} matches]"));
     }
     if let Some(next) = continuation(&meta, shown) {
-        parts.push(format!("\n[more results available — call again with cursor: \"{next}\"]"));
+        parts.push(format!(
+            "\n[more results available — call again with cursor: \"{next}\"]"
+        ));
     }
     if let Some(more) = &meta.more {
         parts.push(format!("\n[{more}]"));
@@ -293,7 +375,9 @@ fn format_cell(value: Option<&Value>) -> String {
         Some(v @ (Value::Array(_) | Value::Object(_))) => to_flat(v),
         Some(v) => to_flat(v),
     };
-    cell.replace('\n', "\\n").replace('\r', "\\r").replace('|', "\\|")
+    cell.replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('|', "\\|")
 }
 
 /// Uniform records as a pipe-delimited table: a quarter of the tokens of JSON.
@@ -340,7 +424,9 @@ pub fn table(columns: &[&str], rows: &[Value], meta: PageMeta) -> ToolResult {
         trailer.push(format!("[showing {shown} of {total} matches]"));
     }
     if let Some(next) = continuation(&meta, shown) {
-        trailer.push(format!("[more results — call again with cursor: \"{next}\"]"));
+        trailer.push(format!(
+            "[more results — call again with cursor: \"{next}\"]"
+        ));
     }
     if let Some(more) = &meta.more {
         trailer.push(format!("[{more}]"));
@@ -381,7 +467,12 @@ pub fn json(value: &Value, note: Option<&str>) -> ToolResult {
 /// Drops null-valued keys (JavaScript's `undefined`), recursively through objects.
 pub fn prune(value: Value) -> Value {
     match value {
-        Value::Object(map) => Value::Object(map.into_iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k, prune(v))).collect()),
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(_, v)| !v.is_null())
+                .map(|(k, v)| (k, prune(v)))
+                .collect(),
+        ),
         Value::Array(items) => Value::Array(items.into_iter().map(prune).collect()),
         other => other,
     }
@@ -453,7 +544,10 @@ pub fn bounded_value(value: &Value) -> Value {
             }
         }
     }
-    let mut budget = Budget { remaining: (CHARACTER_LIMIT - 2000) as i64, nodes: 500 };
+    let mut budget = Budget {
+        remaining: (CHARACTER_LIMIT - 2000) as i64,
+        nodes: 500,
+    };
     visit(value, 0, &mut budget)
 }
 

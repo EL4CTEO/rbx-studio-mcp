@@ -136,6 +136,37 @@ do
 	assert(Format.flatten("a\t\tb") == "a b", "tabs go the same way")
 	assert(Format.flatten("a   b") == "a b", "runs of space collapse to one")
 	assert(Format.flatten("plain") == "plain", "ordinary text is untouched")
+	assert(Format.flatten("   why") == "why", "an indent does not shift the row")
 end
+
+-- The shipped bug: a server left off filled the panel, two rows per retry.
+do
+	local steps = { { message = "disconnected", detail = "refused" } }
+	for _ = 1, 4 do
+		table.insert(steps, { message = "connecting to localhost:44755..." })
+		assert(Format.foldRetry(steps, { message = "\u{2715} disconnected", detail = "refused" }), "a repeat is folded")
+	end
+	assert(#steps == 1 and steps[1].message == "\u{2715} disconnected \u{00B7} 5 tries", steps[1].message)
+	table.insert(steps, { message = "connecting to localhost:44755..." })
+	assert(not Format.foldRetry(steps, { message = "\u{2715} disconnected", detail = "stream closed" }), "another cause stays")
+	assert(not Format.foldRetry(steps, { message = "connected to localhost:44755" }), "success is not a retry")
+	assert(#steps == 2)
+end
+
+-- One Codex window with two conversations is one agent.
+do
+	local list = Format.programs({
+		{ name = "codex-mcp-client", version = "1", pid = 7, connectedAt = 20 },
+		{ name = "claude-code", version = "2", pid = 8, connectedAt = 5 },
+		{ name = "codex-mcp-client", version = "1", pid = 9, connectedAt = 10 },
+	})
+	assert(#list == 2 and list[1].sessions == 2 and list[1].connectedAt == 10 and list[2].sessions == 1)
+	assert(#Format.programs({}) == 0)
+end
+
+assert(
+	Format.emphasise("`size` skips *.a and *.b", "#fff", true) == '<font color="#fff">size</font> skips *.a and *.b',
+	"an error text keeps its asterisks"
+)
 
 print("format: all cases pass")

@@ -28,12 +28,17 @@ const PEER_DEPTH: usize = 3;
 /// A trimmed copy of the request, so peers can name what ran without the payload.
 fn summarize(value: &Value, depth: usize) -> Option<Value> {
     match value {
-        Value::String(s) if s.chars().count() > PEER_STRING => {
-            Some(Value::String(format!("{}…", s.chars().take(PEER_STRING).collect::<String>())))
-        }
+        Value::String(s) if s.chars().count() > PEER_STRING => Some(Value::String(format!(
+            "{}…",
+            s.chars().take(PEER_STRING).collect::<String>()
+        ))),
         Value::Array(_) | Value::Object(_) if depth >= PEER_DEPTH => None,
         Value::Array(items) => Some(Value::Array(
-            items.iter().take(PEER_ITEMS).map(|v| summarize(v, depth + 1).unwrap_or(Value::Null)).collect(),
+            items
+                .iter()
+                .take(PEER_ITEMS)
+                .map(|v| summarize(v, depth + 1).unwrap_or(Value::Null))
+                .collect(),
         )),
         Value::Object(map) => {
             let mut out = Map::new();
@@ -98,6 +103,14 @@ struct ClientRecord {
     spawned: bool,
 }
 
+impl ClientRecord {
+    /// A server that no MCP client has opened a session with is running, but nobody
+    /// is behind it; one the panel started itself is not news to the panel.
+    fn is_agent(&self) -> bool {
+        !self.spawned && self.name != "unknown"
+    }
+}
+
 /// Fields a client may say about itself; `None` keeps what is known.
 #[derive(Default, Clone)]
 pub struct ClientAbout {
@@ -130,7 +143,10 @@ mod indexmap_like {
     }
     impl<V> Default for OrderedMap<V> {
         fn default() -> Self {
-            Self { keys: Vec::new(), map: Default::default() }
+            Self {
+                keys: Vec::new(),
+                map: Default::default(),
+            }
         }
     }
     impl<V> OrderedMap<V> {
@@ -163,7 +179,9 @@ mod indexmap_like {
             self.keys.iter().filter_map(|k| self.map.get(k))
         }
         pub fn iter(&self) -> impl Iterator<Item = (&String, &V)> {
-            self.keys.iter().filter_map(|k| self.map.get(k).map(|v| (k, v)))
+            self.keys
+                .iter()
+                .filter_map(|k| self.map.get(k).map(|v| (k, v)))
         }
     }
 }
@@ -180,7 +198,11 @@ impl Bridge {
     }
 
     pub fn with_grace(grace: Duration) -> Arc<Self> {
-        Arc::new(Self { state: Mutex::new(State::default()), on_clients: Mutex::new(None), reconnect_grace: grace })
+        Arc::new(Self {
+            state: Mutex::new(State::default()),
+            on_clients: Mutex::new(None),
+            reconnect_grace: grace,
+        })
     }
 
     // --- session lifecycle -------------------------------------------------
@@ -195,7 +217,10 @@ impl Bridge {
             // Reconnected (stream cap, plugin reload). Pending calls survive the gap.
             existing.stream = None; // dropping the sender ends the old stream
             existing.identity = match &existing.noted_name {
-                Some(name) => StudioIdentity { place_name: name.clone(), ..identity },
+                Some(name) => StudioIdentity {
+                    place_name: name.clone(),
+                    ..identity
+                },
                 None => identity,
             };
             existing.stream = stream;
@@ -228,7 +253,9 @@ impl Bridge {
     pub fn detach_stream(self: &Arc<Self>, studio_id: &str, stream_id: u64) {
         let generation = {
             let mut st = self.state.lock();
-            let Some(session) = st.sessions.get_mut(studio_id) else { return };
+            let Some(session) = st.sessions.get_mut(studio_id) else {
+                return;
+            };
             if session.stream_id != stream_id || session.stream.is_none() {
                 return;
             }
@@ -254,8 +281,15 @@ impl Bridge {
 
     pub fn detach(&self, studio_id: &str) {
         let mut st = self.state.lock();
-        let Some(mut session) = st.sessions.remove(studio_id) else { return };
-        if session.identity.context.as_deref().is_some_and(|c| c != "edit") {
+        let Some(mut session) = st.sessions.remove(studio_id) else {
+            return;
+        };
+        if session
+            .identity
+            .context
+            .as_deref()
+            .is_some_and(|c| c != "edit")
+        {
             st.departed_playtests.push(studio_id.to_string());
             if st.departed_playtests.len() > 16 {
                 st.departed_playtests.remove(0);
@@ -278,7 +312,11 @@ impl Bridge {
         let cutoff = now_ms().saturating_sub(STALE_AFTER_MS);
         let stale: Vec<String> = {
             let st = self.state.lock();
-            st.sessions.iter().filter(|(_, s)| s.last_seen_at < cutoff && s.stream.is_none()).map(|(k, _)| k.clone()).collect()
+            st.sessions
+                .iter()
+                .filter(|(_, s)| s.last_seen_at < cutoff && s.stream.is_none())
+                .map(|(k, _)| k.clone())
+                .collect()
         };
         for id in stale {
             self.detach(&id);
@@ -286,7 +324,11 @@ impl Bridge {
         let client_cutoff = now_ms().saturating_sub(CLIENT_STALE_AFTER_MS);
         let gone: Vec<String> = {
             let st = self.state.lock();
-            st.clients.iter().filter(|(_, c)| c.last_seen_at < client_cutoff).map(|(k, _)| k.clone()).collect()
+            st.clients
+                .iter()
+                .filter(|(_, c)| c.last_seen_at < client_cutoff)
+                .map(|(k, _)| k.clone())
+                .collect()
         };
         for id in gone {
             self.forget_client(&id);
@@ -310,14 +352,26 @@ impl Bridge {
             let now = now_ms();
             let known = st.clients.get(client_id);
             let named = about.name.as_ref().is_some_and(|n| !n.is_empty());
-            let announce = known.is_none() || (named && known.map(|k| &k.name) != about.name.as_ref());
+            let announce =
+                known.is_none() || (named && known.map(|k| &k.name) != about.name.as_ref());
             let record = ClientRecord {
                 last_seen_at: now,
                 connected_at: known.map(|k| k.connected_at).unwrap_or(now),
-                name: about.name.clone().or_else(|| known.map(|k| k.name.clone())).unwrap_or_else(|| "unknown".into()),
-                version: about.version.clone().or_else(|| known.map(|k| k.version.clone())).unwrap_or_default(),
+                name: about
+                    .name
+                    .clone()
+                    .or_else(|| known.map(|k| k.name.clone()))
+                    .unwrap_or_else(|| "unknown".into()),
+                version: about
+                    .version
+                    .clone()
+                    .or_else(|| known.map(|k| k.version.clone()))
+                    .unwrap_or_default(),
                 pid: about.pid.or_else(|| known.map(|k| k.pid)).unwrap_or(0),
-                spawned: about.spawned.or_else(|| known.map(|k| k.spawned)).unwrap_or(false),
+                spawned: about
+                    .spawned
+                    .or_else(|| known.map(|k| k.spawned))
+                    .unwrap_or(false),
             };
             st.clients.insert(client_id.to_string(), record);
             announce
@@ -329,7 +383,12 @@ impl Bridge {
 
     /// Clients sharing this bridge, not counting agents the panel itself started.
     pub fn client_count(&self) -> usize {
-        self.state.lock().clients.values().filter(|c| !c.spawned).count()
+        self.state
+            .lock()
+            .clients
+            .values()
+            .filter(|c| c.is_agent())
+            .count()
     }
 
     pub fn client_list(&self) -> Vec<ClientView> {
@@ -337,14 +396,22 @@ impl Bridge {
         let mut list: Vec<ClientView> = st
             .clients
             .values()
-            .filter(|c| !c.spawned)
-            .map(|c| ClientView { name: c.name.clone(), version: c.version.clone(), pid: c.pid, connected_at: c.connected_at })
+            .filter(|c| c.is_agent())
+            .map(|c| ClientView {
+                name: c.name.clone(),
+                version: c.version.clone(),
+                pid: c.pid,
+                connected_at: c.connected_at,
+            })
             .collect();
         list.sort_by_key(|c| c.connected_at);
         list
     }
 
-    pub fn watch_clients(&self, listener: impl Fn(&Bridge, usize, Vec<ClientView>) + Send + Sync + 'static) {
+    pub fn watch_clients(
+        &self,
+        listener: impl Fn(&Bridge, usize, Vec<ClientView>) + Send + Sync + 'static,
+    ) {
         *self.on_clients.lock() = Some(Arc::new(Box::new(listener)));
     }
 
@@ -358,7 +425,9 @@ impl Bridge {
     /// Records the published place name a status call resolved.
     pub fn note_place_name(&self, studio_id: &str, place_name: &str, context: Option<&str>) {
         let mut st = self.state.lock();
-        let Some(s) = st.sessions.get_mut(studio_id) else { return };
+        let Some(s) = st.sessions.get_mut(studio_id) else {
+            return;
+        };
         if !place_name.is_empty() {
             s.identity.place_name = place_name.to_string();
             s.noted_name = Some(place_name.to_string());
@@ -379,7 +448,11 @@ impl Bridge {
     fn list_locked(st: &State) -> Vec<StudioSession> {
         st.sessions
             .values()
-            .map(|s| StudioSession { identity: s.identity.clone(), connected_at: s.connected_at, last_seen_at: s.last_seen_at })
+            .map(|s| StudioSession {
+                identity: s.identity.clone(),
+                connected_at: s.connected_at,
+                last_seen_at: s.last_seen_at,
+            })
             .collect()
     }
 
@@ -388,7 +461,11 @@ impl Bridge {
         if let Some(picked) = st.chosen.get(client_id).filter(|p| st.sessions.contains(p)) {
             return Some(picked.clone());
         }
-        if let Some(d) = st.default_studio.as_ref().filter(|d| st.sessions.contains(d)) {
+        if let Some(d) = st
+            .default_studio
+            .as_ref()
+            .filter(|d| st.sessions.contains(d))
+        {
             return Some(d.clone());
         }
         if st.sessions.len() == 1 {
@@ -399,8 +476,13 @@ impl Bridge {
 
     pub fn active_is_chosen(&self, client_id: &str) -> bool {
         let st = self.state.lock();
-        st.chosen.get(client_id).is_some_and(|p| st.sessions.contains(p))
-            || st.default_studio.as_ref().is_some_and(|d| st.sessions.contains(d))
+        st.chosen
+            .get(client_id)
+            .is_some_and(|p| st.sessions.contains(p))
+            || st
+                .default_studio
+                .as_ref()
+                .is_some_and(|d| st.sessions.contains(d))
     }
 
     pub fn set_active(&self, client_id: &str, studio_id: &str) -> Result<()> {
@@ -408,7 +490,8 @@ impl Bridge {
         if !st.sessions.contains(studio_id) {
             return Err(errors::unknown_studio(studio_id, false));
         }
-        st.chosen.insert(client_id.to_string(), studio_id.to_string());
+        st.chosen
+            .insert(client_id.to_string(), studio_id.to_string());
         Ok(())
     }
 
@@ -441,19 +524,43 @@ impl Bridge {
     // --- request/response --------------------------------------------------
 
     /// Sends `op` to a Studio and resolves with its `data` payload.
-    pub async fn call(&self, op: &str, params: Value, client_id: &str, studio_id: Option<&str>, timeout_ms: Option<f64>) -> Result<Value> {
-        let timeout_ms = errors::normalize_timeout_ms(timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS as f64), 0)?;
+    pub async fn call(
+        &self,
+        op: &str,
+        params: Value,
+        client_id: &str,
+        studio_id: Option<&str>,
+        timeout_ms: Option<f64>,
+    ) -> Result<Value> {
+        let timeout_ms =
+            errors::normalize_timeout_ms(timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS as f64), 0)?;
         let id = uuid::Uuid::new_v4().to_string();
         let (tx, rx) = oneshot::channel();
         let target = {
             let mut st = self.state.lock();
             let target = Self::resolve(&st, client_id, studio_id)?;
-            let session = st.sessions.get_mut(&target).expect("resolved session exists");
+            let session = st
+                .sessions
+                .get_mut(&target)
+                .expect("resolved session exists");
             session.pending.insert(
                 id.clone(),
-                Pending { tx, op: op.to_string(), params: summarize(&params, 0).unwrap_or(Value::Null), started_at: now_ms() },
+                Pending {
+                    tx,
+                    op: op.to_string(),
+                    params: summarize(&params, 0).unwrap_or(Value::Null),
+                    started_at: now_ms(),
+                },
             );
-            Self::deliver(session, Command { id: id.clone(), timeout_ms, op: op.to_string(), params });
+            Self::deliver(
+                session,
+                Command {
+                    id: id.clone(),
+                    timeout_ms,
+                    op: op.to_string(),
+                    params,
+                },
+            );
             target
         };
 
@@ -479,12 +586,18 @@ impl Bridge {
                     if session.queue.len() == queued
                         && let Some(stream) = session.live_stream()
                     {
-                        let _ = stream.send(sse_frame(&json!({ "event": "cancel", "id": self.id })));
+                        let _ =
+                            stream.send(sse_frame(&json!({ "event": "cancel", "id": self.id })));
                     }
                 }
             }
         }
-        let mut abandoned = Abandoned { bridge: self, target: &target, id: &id, armed: true };
+        let mut abandoned = Abandoned {
+            bridge: self,
+            target: &target,
+            id: &id,
+            armed: true,
+        };
         let outcome = tokio::time::timeout(Duration::from_millis(timeout_ms), rx).await;
         abandoned.armed = false;
 
@@ -493,7 +606,9 @@ impl Bridge {
             Ok(Err(_)) => Err(errors::disconnected()),
             Err(_) => {
                 let mut st = self.state.lock();
-                let Some(session) = st.sessions.get_mut(&target) else { return Err(errors::disconnected()) };
+                let Some(session) = st.sessions.get_mut(&target) else {
+                    return Err(errors::disconnected());
+                };
                 session.pending.remove(&id);
                 // Out of the queue too, so nobody runs work its caller gave up on.
                 let queued_at = session.queue.iter().position(|c| c.id == id);
@@ -517,11 +632,19 @@ impl Bridge {
     /// Settles the call a plugin result belongs to. Unknown ids are ignored.
     pub fn settle(&self, studio_id: &str, result: CommandResult) {
         let mut st = self.state.lock();
-        let Some(session) = st.sessions.get_mut(studio_id) else { return };
+        let Some(session) = st.sessions.get_mut(studio_id) else {
+            return;
+        };
         session.last_seen_at = now_ms();
-        let Some(pending) = session.pending.remove(&result.id) else { return };
+        let Some(pending) = session.pending.remove(&result.id) else {
+            return;
+        };
         let origin_place = session.identity.place_id;
-        let from = session.identity.context.clone().unwrap_or_else(|| "another session".into());
+        let from = session
+            .identity
+            .context
+            .clone()
+            .unwrap_or_else(|| "another session".into());
         let frame = sse_frame(&json!({
             "event": "peer",
             "op": pending.op,
@@ -532,17 +655,26 @@ impl Bridge {
         }));
         // Other sessions of the same place log what ran, so each console has it all.
         for (id, other) in st.sessions.iter() {
-            if id != studio_id && other.identity.place_id == origin_place
-                && let Some(stream) = other.live_stream() {
-                    let _ = stream.send(frame.clone());
-                }
+            if id != studio_id
+                && other.identity.place_id == origin_place
+                && let Some(stream) = other.live_stream()
+            {
+                let _ = stream.send(frame.clone());
+            }
         }
         let outcome = if result.ok {
             Ok(result.data.unwrap_or(Value::Null))
         } else {
             Err(match result.error {
-                Some(e) => ToolError { code: e.code, message: e.message, hint: e.hint },
-                None => ToolError::new("PLUGIN_ERROR", format!("Studio failed to run \"{}\".", pending.op)),
+                Some(e) => ToolError {
+                    code: e.code,
+                    message: e.message,
+                    hint: e.hint,
+                },
+                None => ToolError::new(
+                    "PLUGIN_ERROR",
+                    format!("Studio failed to run \"{}\".", pending.op),
+                ),
             })
         };
         let _ = pending.tx.send(outcome);
@@ -575,7 +707,9 @@ impl Bridge {
     /// Puts a command handed to a dead poll back at the front of the queue.
     pub fn requeue(&self, studio_id: &str, command: Command) {
         let mut st = self.state.lock();
-        let Some(session) = st.sessions.get_mut(studio_id) else { return };
+        let Some(session) = st.sessions.get_mut(studio_id) else {
+            return;
+        };
         if !session.pending.contains_key(&command.id) {
             return;
         }
@@ -620,14 +754,21 @@ impl Bridge {
         if let Some(picked) = st.chosen.get(client_id).filter(|p| st.sessions.contains(p)) {
             return Ok(picked.clone());
         }
-        if let Some(d) = st.default_studio.as_ref().filter(|d| st.sessions.contains(d)) {
+        if let Some(d) = st
+            .default_studio
+            .as_ref()
+            .filter(|d| st.sessions.contains(d))
+        {
             return Ok(d.clone());
         }
         let list = Self::list_locked(st);
         let rows: Vec<String> = list
             .iter()
             .map(|s| match &s.identity.context {
-                Some(ctx) => format!("{} ({}, {ctx})", s.identity.studio_id, s.identity.place_name),
+                Some(ctx) => format!(
+                    "{} ({}, {ctx})",
+                    s.identity.studio_id, s.identity.place_name
+                ),
                 None => format!("{} ({})", s.identity.studio_id, s.identity.place_name),
             })
             .collect();
@@ -639,7 +780,13 @@ impl Bridge {
 
     /// Sends a frame to one Studio's stream only.
     pub fn notify(&self, studio_id: &str, frame: &Value) {
-        if let Some(stream) = self.state.lock().sessions.get(studio_id).and_then(Session::live_stream) {
+        if let Some(stream) = self
+            .state
+            .lock()
+            .sessions
+            .get(studio_id)
+            .and_then(Session::live_stream)
+        {
             let _ = stream.send(sse_frame(frame));
         }
     }
@@ -656,9 +803,10 @@ impl Bridge {
 
     fn deliver(session: &mut Session, command: Command) {
         if let Some(stream) = session.live_stream()
-            && stream.send(sse_frame(&command)).is_ok() {
-                return;
-            }
+            && stream.send(sse_frame(&command)).is_ok()
+        {
+            return;
+        }
         if let Some(waiter) = session.waiter.take() {
             match waiter.send(Some(command)) {
                 Ok(()) => return,
@@ -681,9 +829,45 @@ impl Bridge {
     }
 
     fn flush(session: &mut Session) {
-        let Some(stream) = session.live_stream().cloned() else { return };
+        let Some(stream) = session.live_stream().cloned() else {
+            return;
+        };
         while let Some(cmd) = Self::take_queued(session) {
             let _ = stream.send(sse_frame(&cmd));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_client_that_introduced_itself_is_an_agent() {
+        let bridge = Bridge::new();
+        bridge.note_client("server", ClientAbout::default());
+        assert_eq!(
+            bridge.client_count(),
+            0,
+            "a server with no MCP client behind it"
+        );
+        bridge.note_client(
+            "server",
+            ClientAbout {
+                name: Some("codex".into()),
+                pid: Some(7),
+                ..Default::default()
+            },
+        );
+        bridge.note_client(
+            "panel",
+            ClientAbout {
+                name: Some("claude".into()),
+                spawned: Some(true),
+                ..Default::default()
+            },
+        );
+        assert_eq!(bridge.client_count(), 1);
+        assert_eq!(bridge.client_list()[0].name, "codex");
     }
 }

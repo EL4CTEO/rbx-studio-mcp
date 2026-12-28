@@ -28,7 +28,13 @@ pub fn parse_filter(text: &str) -> Result<Vec<Value>> {
     let mut filters = Vec::new();
     for part in text.split(';').filter(|p| !p.trim().is_empty()) {
         let (dimension, values) = match part.split_once('=') {
-            Some((d, v)) => (d.trim(), v.split(',').map(str::trim).filter(|v| !v.is_empty()).collect::<Vec<_>>()),
+            Some((d, v)) => (
+                d.trim(),
+                v.split(',')
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                    .collect::<Vec<_>>(),
+            ),
             None => ("", vec![]),
         };
         if dimension.is_empty() || values.is_empty() {
@@ -64,15 +70,33 @@ pub async fn query_metric(credentials: &Credentials, q: &MetricQuery) -> Result<
         body["filter"] = json!(f);
     }
     let outcome = async {
-        let mut op = call(credentials, &Call::post(format!("/analytics-query-api/v1/universes/{}/metrics", enc(&q.universe)), ANALYTICS_SCOPE).json(body)).await?;
+        let mut op = call(
+            credentials,
+            &Call::post(
+                format!(
+                    "/analytics-query-api/v1/universes/{}/metrics",
+                    enc(&q.universe)
+                ),
+                ANALYTICS_SCOPE,
+            )
+            .json(body),
+        )
+        .await?;
         let deadline = Instant::now() + Duration::from_secs(90);
         let mut attempt = 0;
         while op.get("done").and_then(Value::as_bool) != Some(true) {
             if op.get("error").is_some_and(|e| !e.is_null()) {
                 break;
             }
-            let Some(path) = op.get("path").and_then(Value::as_str).map(|p| p.trim_start_matches('/').to_string()) else {
-                return Err(ToolError::new("NO_OPERATION", "Roblox did not say where to read this query's result."));
+            let Some(path) = op
+                .get("path")
+                .and_then(Value::as_str)
+                .map(|p| p.trim_start_matches('/').to_string())
+            else {
+                return Err(ToolError::new(
+                    "NO_OPERATION",
+                    "Roblox did not say where to read this query's result.",
+                ));
             };
             if Instant::now() >= deadline {
                 return Err(ToolError::hint(
@@ -84,7 +108,11 @@ pub async fn query_metric(credentials: &Credentials, q: &MetricQuery) -> Result<
             report_progress("Roblox is still computing the query");
             tokio::time::sleep(Duration::from_millis(poll_delay_ms(attempt, 2_000, 500))).await;
             attempt += 1;
-            op = call(credentials, &Call::get(format!("/analytics-query-api/{path}"), ANALYTICS_SCOPE)).await?;
+            op = call(
+                credentials,
+                &Call::get(format!("/analytics-query-api/{path}"), ANALYTICS_SCOPE),
+            )
+            .await?;
         }
         Ok(op)
     }
@@ -100,7 +128,12 @@ pub async fn query_metric(credentials: &Credentials, q: &MetricQuery) -> Result<
         other => other?,
     };
     if let Some(err) = op.get("error").filter(|e| !e.is_null()) {
-        let why = err.get("message").and_then(Value::as_str).map(str::to_string).or_else(|| err.get("code").map(to_flat)).unwrap_or_else(|| "no reason given".into());
+        let why = err
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .or_else(|| err.get("code").map(to_flat))
+            .unwrap_or_else(|| "no reason given".into());
         return Err(ToolError::hint(
             "QUERY_FAILED",
             format!("Roblox could not answer the query: {why}"),
@@ -114,7 +147,11 @@ fn number_text(v: Option<&Value>) -> String {
     match v {
         Some(Value::Number(n)) => {
             let f = n.as_f64().unwrap_or(0.0);
-            if f.fract() == 0.0 { format!("{}", f as i64) } else { trim_float(&format!("{:.*e}", 4, f)) }
+            if f.fract() == 0.0 {
+                format!("{}", f as i64)
+            } else {
+                trim_float(&format!("{:.*e}", 4, f))
+            }
         }
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) | None => String::new(),
@@ -124,7 +161,9 @@ fn number_text(v: Option<&Value>) -> String {
 
 /// Five significant digits, printed the way JavaScript's Number(x.toPrecision(5)) would.
 fn trim_float(sci: &str) -> String {
-    sci.parse::<f64>().map(|f| to_flat(&json!(f))).unwrap_or_else(|_| sci.to_string())
+    sci.parse::<f64>()
+        .map(|f| to_flat(&json!(f)))
+        .unwrap_or_else(|_| sci.to_string())
 }
 
 fn num_f(f: f64) -> String {
@@ -133,7 +172,11 @@ fn num_f(f: f64) -> String {
 
 /// One query as text: a summary per series, then the points.
 pub fn render_series(q: &MetricQuery, op: &Value) -> String {
-    let series = op.pointer("/response/values").and_then(Value::as_array).cloned().unwrap_or_default();
+    let series = op
+        .pointer("/response/values")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let filtered = q
         .filter
         .as_ref()
@@ -142,7 +185,11 @@ pub fn render_series(q: &MetricQuery, op: &Value) -> String {
             let parts: Vec<String> = f
                 .iter()
                 .map(|x| {
-                    let values: Vec<String> = x.get("values").and_then(Value::as_array).map(|v| v.iter().map(|s| number_text(Some(s))).collect()).unwrap_or_default();
+                    let values: Vec<String> = x
+                        .get("values")
+                        .and_then(Value::as_array)
+                        .map(|v| v.iter().map(|s| number_text(Some(s))).collect())
+                        .unwrap_or_default();
                     format!("{}={}", number_text(x.get("dimension")), values.join("|"))
                 })
                 .collect();
@@ -156,7 +203,12 @@ pub fn render_series(q: &MetricQuery, op: &Value) -> String {
         q.start.chars().take(10).collect::<String>(),
         q.end.chars().take(10).collect::<String>()
     );
-    let points_of = |s: &Value| s.get("dataPoints").and_then(Value::as_array).cloned().unwrap_or_default();
+    let points_of = |s: &Value| {
+        s.get("dataPoints")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
     if series.is_empty() || series.iter().all(|s| points_of(s).is_empty()) {
         return format!(
             "{heading}\n\nNo data for that range. A metric with no traffic, a range before the game had players, or a metric that does not apply to this game all read like this."
@@ -171,7 +223,13 @@ pub fn render_series(q: &MetricQuery, op: &Value) -> String {
                 .map(|b| {
                     b.iter()
                         .map(|item| match item.get("value") {
-                            Some(v) => format!("{}={}", item.get("dimension").map(|d| number_text(Some(d))).unwrap_or_else(|| "?".into()), number_text(Some(v))),
+                            Some(v) => format!(
+                                "{}={}",
+                                item.get("dimension")
+                                    .map(|d| number_text(Some(d)))
+                                    .unwrap_or_else(|| "?".into()),
+                                number_text(Some(v))
+                            ),
                             None => to_flat(item),
                         })
                         .collect()
@@ -203,13 +261,25 @@ pub fn render_series(q: &MetricQuery, op: &Value) -> String {
                 )
             };
             let shown = &points[points.len().saturating_sub(60)..];
-            let mut lines = vec![if label.is_empty() { summary } else { format!("[{}] {summary}", label.join(", ")) }];
+            let mut lines = vec![if label.is_empty() {
+                summary
+            } else {
+                format!("[{}] {summary}", label.join(", "))
+            }];
             if points.len() > shown.len() {
-                lines.push(format!("(latest {} shown; the summary covers all {})", shown.len(), points.len()));
+                lines.push(format!(
+                    "(latest {} shown; the summary covers all {})",
+                    shown.len(),
+                    points.len()
+                ));
             }
             for p in shown {
                 let time = p.get("time").and_then(Value::as_str).unwrap_or("");
-                lines.push(format!("{}  {}", time.strip_suffix("T00:00:00Z").unwrap_or(time), number_text(p.get("value"))));
+                lines.push(format!(
+                    "{}  {}",
+                    time.strip_suffix("T00:00:00Z").unwrap_or(time),
+                    number_text(p.get("value"))
+                ));
             }
             lines.join("\n")
         })
@@ -236,7 +306,12 @@ fn api(kind: &str) -> Api {
         }
     } else {
         Api {
-            base: |u| format!("/developer-products/v2/universes/{}/developer-products", enc(u)),
+            base: |u| {
+                format!(
+                    "/developer-products/v2/universes/{}/developer-products",
+                    enc(u)
+                )
+            },
             field: "developerProducts",
             read: "developer-product:read",
             write: "developer-product:write",
@@ -262,13 +337,24 @@ async fn list_kind(credentials: &Credentials, universe: &str, kind: &str) -> Res
     for _ in 0..20 {
         let r = call(
             credentials,
-            &Call::get(format!("{}/creator", (a.base)(universe)), a.read).query("pageSize", 50).query_opt("pageToken", token.clone()),
+            &Call::get(format!("{}/creator", (a.base)(universe)), a.read)
+                .query("pageSize", 50)
+                .query_opt("pageToken", token.clone()),
         )
         .await?;
-        for item in r.get(a.field).and_then(Value::as_array).into_iter().flatten() {
+        for item in r
+            .get(a.field)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             found.push(item_row(kind, item));
         }
-        token = r.get("nextPageToken").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+        token = r
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string);
         if token.is_none() {
             break;
         }
@@ -276,9 +362,17 @@ async fn list_kind(credentials: &Credentials, universe: &str, kind: &str) -> Res
     Ok(found)
 }
 
-pub async fn list_items(credentials: &Credentials, universe: &str, kind: Option<&str>) -> Result<Vec<Value>> {
-    let kinds: Vec<&str> = kind.map(|k| vec![k]).unwrap_or_else(|| vec!["product", "pass"]);
-    let lists = futures::future::try_join_all(kinds.iter().map(|k| list_kind(credentials, universe, k))).await?;
+pub async fn list_items(
+    credentials: &Credentials,
+    universe: &str,
+    kind: Option<&str>,
+) -> Result<Vec<Value>> {
+    let kinds: Vec<&str> = kind
+        .map(|k| vec![k])
+        .unwrap_or_else(|| vec!["product", "pass"]);
+    let lists =
+        futures::future::try_join_all(kinds.iter().map(|k| list_kind(credentials, universe, k)))
+            .await?;
     Ok(lists.into_iter().flatten().collect())
 }
 
@@ -296,13 +390,23 @@ pub struct SaveItem<'a> {
 /// Creates (refusing a duplicate name) or updates a product or pass.
 pub async fn save_item(credentials: &Credentials, s: SaveItem<'_>) -> Result<Value> {
     let a = api(s.kind);
-    let label = if s.kind == "product" { "developer product" } else { "game pass" };
+    let label = if s.kind == "product" {
+        "developer product"
+    } else {
+        "game pass"
+    };
     if s.id.is_none() {
-        let name = s.name.ok_or_else(|| ToolError::bad_params(format!("Creating a {label} needs a `name`.")))?;
+        let name = s
+            .name
+            .ok_or_else(|| ToolError::bad_params(format!("Creating a {label} needs a `name`.")))?;
         if let Some(existing) = list_kind(credentials, s.universe, s.kind)
             .await?
             .into_iter()
-            .find(|i| i.get("name").and_then(Value::as_str).is_some_and(|n| n.to_lowercase() == name.to_lowercase()))
+            .find(|i| {
+                i.get("name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| n.to_lowercase() == name.to_lowercase())
+            })
         {
             return Err(ToolError::hint(
                 "ALREADY_EXISTS",
@@ -319,7 +423,10 @@ pub async fn save_item(credentials: &Credentials, s: SaveItem<'_>) -> Result<Val
         None => None,
         Some(file) => {
             let path = std::path::absolute(file).unwrap_or_else(|_| file.into());
-            let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let ext = path
+                .extension()
+                .map(|e| e.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
             let mime = match ext.as_str() {
                 "png" => "image/png",
                 "jpg" | "jpeg" => "image/jpeg",
@@ -328,15 +435,28 @@ pub async fn save_item(credentials: &Credentials, s: SaveItem<'_>) -> Result<Val
                 _ => {
                     return Err(ToolError::bad_params(format!(
                         "`image` must be a .png, .jpg, .bmp or .tga file, not {}.",
-                        path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+                        path.file_name()
+                            .map(|f| f.to_string_lossy().into_owned())
+                            .unwrap_or_default()
                     )));
                 }
             };
-            let bytes = tokio::fs::read(&path).await.map_err(|e| ToolError::bad_params(format!("Could not read {}: {e}", path.display())))?;
-            Some((bytes, mime, path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()))
+            let bytes = tokio::fs::read(&path).await.map_err(|e| {
+                ToolError::bad_params(format!("Could not read {}: {e}", path.display()))
+            })?;
+            Some((
+                bytes,
+                mime,
+                path.file_name()
+                    .map(|f| f.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ))
         }
     };
-    let (name, description) = (s.name.map(str::to_string), s.description.map(str::to_string));
+    let (name, description) = (
+        s.name.map(str::to_string),
+        s.description.map(str::to_string),
+    );
     let (price, for_sale) = (s.price, s.for_sale);
     let form = move || {
         let mut f = reqwest::multipart::Form::new();
@@ -353,7 +473,10 @@ pub async fn save_item(credentials: &Credentials, s: SaveItem<'_>) -> Result<Val
             f = f.text("isForSale", fs.to_string());
         }
         if let Some((bytes, mime, file)) = &image {
-            let part = reqwest::multipart::Part::bytes(bytes.clone()).file_name(file.clone()).mime_str(mime).unwrap_or_else(|_| reqwest::multipart::Part::bytes(bytes.clone()));
+            let part = reqwest::multipart::Part::bytes(bytes.clone())
+                .file_name(file.clone())
+                .mime_str(mime)
+                .unwrap_or_else(|_| reqwest::multipart::Part::bytes(bytes.clone()));
             f = f.part("imageFile", part);
         }
         f
@@ -366,9 +489,10 @@ pub async fn save_item(credentials: &Credentials, s: SaveItem<'_>) -> Result<Val
     let saved = call(credentials, &request).await?;
     let mut row = item_row(s.kind, &saved);
     if row.get("id").is_none()
-        && let Some(id) = s.id {
-            row["id"] = id.parse::<i64>().map(|n| json!(n)).unwrap_or(json!(id));
-        }
+        && let Some(id) = s.id
+    {
+        row["id"] = id.parse::<i64>().map(|n| json!(n)).unwrap_or(json!(id));
+    }
     row["action"] = json!(if s.id.is_none() { "created" } else { "updated" });
     Ok(row)
 }
@@ -391,20 +515,37 @@ fn event_row(e: &Value) -> Value {
     }))
 }
 
-pub async fn list_events(credentials: &Credentials, universe: &str, limit: usize) -> Result<(Vec<Value>, bool)> {
+pub async fn list_events(
+    credentials: &Credentials,
+    universe: &str,
+    limit: usize,
+) -> Result<(Vec<Value>, bool)> {
     let mut items = Vec::new();
     let mut token: Option<String> = None;
     for _ in 0..20 {
         let r = call(
             credentials,
-            &Call::get(format!("{EVENTS}/universes/{}/game-events", enc(universe)), "universe.event:read")
-                .query("pageSize", (limit - items.len()).min(100))
-                .query_opt("pageToken", token.clone())
-                .query("fields", "id,title,subtitle,startTime,endTime,visibility"),
+            &Call::get(
+                format!("{EVENTS}/universes/{}/game-events", enc(universe)),
+                "universe.event:read",
+            )
+            .query("pageSize", (limit - items.len()).min(100))
+            .query_opt("pageToken", token.clone())
+            .query("fields", "id,title,subtitle,startTime,endTime,visibility"),
         )
         .await?;
-        items.extend(r.get("gameEvents").and_then(Value::as_array).into_iter().flatten().map(event_row));
-        token = r.get("nextPageToken").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+        items.extend(
+            r.get("gameEvents")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(event_row),
+        );
+        token = r
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string);
         if token.is_none() || items.len() >= limit {
             break;
         }
@@ -415,7 +556,15 @@ pub async fn list_events(credentials: &Credentials, universe: &str, limit: usize
 }
 
 pub async fn get_event(credentials: &Credentials, id: &str) -> Result<Value> {
-    call(credentials, &Call::get(format!("{EVENTS}/game-events/{}", enc(id)), "universe.event:read").query("fields", "*")).await
+    call(
+        credentials,
+        &Call::get(
+            format!("{EVENTS}/game-events/{}", enc(id)),
+            "universe.event:read",
+        )
+        .query("fields", "*"),
+    )
+    .await
 }
 
 pub struct EventFields<'a> {
@@ -427,22 +576,38 @@ pub struct EventFields<'a> {
     pub visibility: Option<&'a str>,
 }
 
-pub async fn save_event(credentials: &Credentials, universe: &str, id: Option<&str>, f: EventFields<'_>) -> Result<Value> {
+pub async fn save_event(
+    credentials: &Credentials,
+    universe: &str,
+    id: Option<&str>,
+    f: EventFields<'_>,
+) -> Result<Value> {
     let body = prune(json!({
         "title": f.title, "subtitle": f.subtitle, "description": f.description,
         "startTime": f.start, "endTime": f.end, "visibility": f.visibility,
     }));
     match id {
         None => {
-            let missing: Vec<&str> = [("title", f.title), ("startTime", f.start), ("endTime", f.end)]
-                .iter()
-                .filter(|(_, v)| v.is_none())
-                .map(|(n, _)| *n)
-                .collect();
+            let missing: Vec<&str> = [
+                ("title", f.title),
+                ("startTime", f.start),
+                ("endTime", f.end),
+            ]
+            .iter()
+            .filter(|(_, v)| v.is_none())
+            .map(|(n, _)| *n)
+            .collect();
             if !missing.is_empty() {
                 return Err(ToolError::hint(
                     "BAD_PARAMS",
-                    format!("A new event needs {}.", missing.iter().map(|m| format!("`{m}`")).collect::<Vec<_>>().join(", ")),
+                    format!(
+                        "A new event needs {}.",
+                        missing
+                            .iter()
+                            .map(|m| format!("`{m}`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
                     "Times are ISO 8601 in UTC, e.g. 2026-11-07T18:00:00Z. Pass `eventId` instead to change an event that exists.",
                 ));
             }
@@ -455,8 +620,14 @@ pub async fn save_event(credentials: &Credentials, universe: &str, id: Option<&s
         _ => {}
     }
     let request = match id {
-        None => Call::post(format!("{EVENTS}/universes/{}/game-events", enc(universe)), "universe.event:write"),
-        Some(id) => Call::patch(format!("{EVENTS}/game-events/{}", enc(id)), "universe.event:write"),
+        None => Call::post(
+            format!("{EVENTS}/universes/{}/game-events", enc(universe)),
+            "universe.event:write",
+        ),
+        Some(id) => Call::patch(
+            format!("{EVENTS}/game-events/{}", enc(id)),
+            "universe.event:write",
+        ),
     }
     .json(body);
     let saved = call(credentials, &request).await?;
@@ -473,7 +644,14 @@ pub async fn save_event(credentials: &Credentials, universe: &str, id: Option<&s
 }
 
 pub async fn cancel_event(credentials: &Credentials, id: &str) -> Result<Value> {
-    call(credentials, &Call::delete(format!("{EVENTS}/game-events/{}", enc(id)), "universe.event:write")).await?;
+    call(
+        credentials,
+        &Call::delete(
+            format!("{EVENTS}/game-events/{}", enc(id)),
+            "universe.event:write",
+        ),
+    )
+    .await?;
     Ok(json!({ "action": "cancelled", "id": id }))
 }
 

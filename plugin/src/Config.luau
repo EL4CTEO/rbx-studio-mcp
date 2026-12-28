@@ -52,7 +52,8 @@ function Config.getPort(): number
 end
 
 function Config.baseUrl(): string
-	return string.format("http://127.0.0.1:%d", Config.getPort())
+	-- The name, not 127.0.0.1: since Dec 2026 Studio refuses URLs with a raw private IP.
+	return string.format("http://localhost:%d", Config.getPort())
 end
 
 function Config.headers(): { [string]: string }

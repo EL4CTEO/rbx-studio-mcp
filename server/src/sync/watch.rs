@@ -5,7 +5,10 @@
 //! neither sees (a folder renamed in Studio). Most events are echoes of the
 //! watch's own writes; each is checked against the manifest and dropped.
 
-use super::{BUILD_SUFFIX, SOURCEMAP, STATE_DIR, SyncOptions, SyncReport, hash_of, load_manifest, plan, read_text, run_sync, summarise, target_session};
+use super::{
+    BUILD_SUFFIX, SOURCEMAP, STATE_DIR, SyncOptions, SyncReport, hash_of, load_manifest, plan,
+    read_text, run_sync, summarise, target_session,
+};
 use crate::bridge::StudioBridge;
 use crate::errors::{Result, ToolError};
 use crate::tool::push_notice;
@@ -76,9 +79,16 @@ impl Watch {
 
     async fn fail(&self, bridge: &Arc<StudioBridge>, cause: &ToolError) {
         let message = format!("{}: {}", cause.code, cause.message);
-        let repeated = self.state.lock().last_error.as_ref().is_some_and(|e| e.1 == message);
+        let repeated = self
+            .state
+            .lock()
+            .last_error
+            .as_ref()
+            .is_some_and(|e| e.1 == message);
         if !repeated {
-            push_notice(format!("stopped syncing for now: {message}. It retries on the next change."));
+            push_notice(format!(
+                "stopped syncing for now: {message}. It retries on the next change."
+            ));
             let studio = self.studio();
             let _ = bridge
                 .call("sync.log", json!({ "lines": [{ "level": "warn", "message": format!("sync watch: {message}") }] }), Some(&studio), Some(5_000.0))
@@ -92,13 +102,25 @@ impl Watch {
         if !["UNKNOWN_STUDIO", "NO_STUDIO", "DISCONNECTED"].contains(&cause.code.as_str()) {
             return false;
         }
-        let Some(manifest) = load_manifest(&self.options.dir).await else { return false };
-        let Some(place) = manifest.place_id else { return false };
-        let Ok(view) = bridge.sessions().await else { return false };
+        let Some(manifest) = load_manifest(&self.options.dir).await else {
+            return false;
+        };
+        let Some(place) = manifest.place_id else {
+            return false;
+        };
+        let Ok(view) = bridge.sessions().await else {
+            return false;
+        };
         let next = view.list.into_iter().find(|s| {
-            !s.identity.context.as_deref().is_some_and(|c| c.starts_with("playtest")) && s.identity.place_id == place
+            !s.identity
+                .context
+                .as_deref()
+                .is_some_and(|c| c.starts_with("playtest"))
+                && s.identity.place_id == place
         });
-        let Some(next) = next.filter(|n| n.identity.studio_id != self.studio()) else { return false };
+        let Some(next) = next.filter(|n| n.identity.studio_id != self.studio()) else {
+            return false;
+        };
         {
             let mut st = self.state.lock();
             st.studio_id = next.identity.studio_id.clone();
@@ -106,7 +128,10 @@ impl Watch {
         }
         *self.token.lock() = None;
         self.pending.lock().structural = true;
-        push_notice(format!("reconnected to {} after Studio restarted.", next.identity.place_name));
+        push_notice(format!(
+            "reconnected to {} after Studio restarted.",
+            next.identity.place_name
+        ));
         self.wake.notify_one();
         true
     }
@@ -114,9 +139,20 @@ impl Watch {
     async fn poll_studio(&self, bridge: &Arc<StudioBridge>, initial: bool) {
         let token = self.token.lock().clone();
         let studio = self.studio();
-        match bridge.call("sync.changes", json!({ "token": token }), Some(&studio), Some(5_000.0)).await {
+        match bridge
+            .call(
+                "sync.changes",
+                json!({ "token": token }),
+                Some(&studio),
+                Some(5_000.0),
+            )
+            .await
+        {
             Ok(changes) => {
-                let new_token = changes.get("token").and_then(Value::as_str).map(str::to_string);
+                let new_token = changes
+                    .get("token")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
                 let fresh = new_token != token;
                 *self.token.lock() = new_token;
                 if initial {
@@ -128,7 +164,13 @@ impl Watch {
                     if fresh || changes.get("structural") == Some(&Value::Bool(true)) {
                         p.structural = true;
                     }
-                    for d in changes.get("dirty").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str) {
+                    for d in changes
+                        .get("dirty")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                    {
                         p.dirty.insert(d.to_string());
                     }
                     p.structural || !p.dirty.is_empty()
@@ -148,9 +190,21 @@ impl Watch {
 
     async fn check_shape(&self, bridge: &Arc<StudioBridge>) {
         let studio = self.studio();
-        match bridge.call("sync.shape", json!({ "roots": self.options.roots }), Some(&studio), Some(30_000.0)).await {
+        match bridge
+            .call(
+                "sync.shape",
+                json!({ "roots": self.options.roots }),
+                Some(&studio),
+                Some(30_000.0),
+            )
+            .await
+        {
             Ok(r) => {
-                let shape = r.get("shape").and_then(Value::as_str).unwrap_or("").to_string();
+                let shape = r
+                    .get("shape")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 let mut known = self.shape.lock();
                 if !known.is_empty() && *known != shape {
                     self.pending.lock().structural = true;
@@ -163,33 +217,71 @@ impl Watch {
     }
 
     /// Whether anything queued is a real change rather than an echo; errs to yes.
-    async fn worth_running(&self, bridge: &Arc<StudioBridge>, files: &[String], dirty: &[String], forced: bool) -> Result<bool> {
+    async fn worth_running(
+        &self,
+        bridge: &Arc<StudioBridge>,
+        files: &[String],
+        dirty: &[String],
+        forced: bool,
+    ) -> Result<bool> {
         if forced {
             return Ok(true);
         }
-        let Some(manifest) = load_manifest(&self.options.dir).await else { return Ok(true) };
+        let Some(manifest) = load_manifest(&self.options.dir).await else {
+            return Ok(true);
+        };
         for file in files {
-            let hash = read_text(&self.options.dir, file).await.ok().map(|t| hash_of(&t));
-            let known = manifest.files.get(file).map(|e| e.hash.clone()).or_else(|| manifest.builds.get(file).map(|b| b.hash.clone()));
+            let hash = read_text(&self.options.dir, file)
+                .await
+                .ok()
+                .map(|t| hash_of(&t));
+            let known = manifest
+                .files
+                .get(file)
+                .map(|e| e.hash.clone())
+                .or_else(|| manifest.builds.get(file).map(|b| b.hash.clone()));
             if hash != known {
                 // A folder event names the folder; only a real file counts.
                 let leaf = file.rsplit('/').next().unwrap_or("");
-                if hash.is_some() || plan::class_from_file(leaf).is_some() || file.ends_with(BUILD_SUFFIX) {
+                if hash.is_some()
+                    || plan::class_from_file(leaf).is_some()
+                    || file.ends_with(BUILD_SUFFIX)
+                {
                     return Ok(true);
                 }
             }
         }
         if !dirty.is_empty() {
-            let by_path: HashMap<&str, &str> = manifest.files.values().map(|e| (e.path.as_str(), e.revision.as_str())).collect();
+            let by_path: HashMap<&str, &str> = manifest
+                .files
+                .values()
+                .map(|e| (e.path.as_str(), e.revision.as_str()))
+                .collect();
             if dirty.iter().any(|p| !by_path.contains_key(p.as_str())) {
                 return Ok(true);
             }
             let studio = self.studio();
-            let r = bridge.call("sync.revisions", json!({ "paths": dirty }), Some(&studio), Some(10_000.0)).await?;
-            let changed = r.get("items").and_then(Value::as_array).into_iter().flatten().any(|item| {
-                item.get("missing") == Some(&Value::Bool(true))
-                    || item.get("revision").and_then(Value::as_str) != item.get("path").and_then(Value::as_str).and_then(|p| by_path.get(p).copied())
-            });
+            let r = bridge
+                .call(
+                    "sync.revisions",
+                    json!({ "paths": dirty }),
+                    Some(&studio),
+                    Some(10_000.0),
+                )
+                .await?;
+            let changed = r
+                .get("items")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .any(|item| {
+                    item.get("missing") == Some(&Value::Bool(true))
+                        || item.get("revision").and_then(Value::as_str)
+                            != item
+                                .get("path")
+                                .and_then(Value::as_str)
+                                .and_then(|p| by_path.get(p).copied())
+                });
             if changed {
                 return Ok(true);
             }
@@ -227,7 +319,13 @@ impl Watch {
         }
         let started = std::time::Instant::now();
         // The check runs after the push, so an edit still reaches Studio within a second.
-        let options = SyncOptions { studio_id: Some(self.studio()), quiet: true, builds, check: super::check::Mode::Off, ..self.options.clone() };
+        let options = SyncOptions {
+            studio_id: Some(self.studio()),
+            quiet: true,
+            builds,
+            check: super::check::Mode::Off,
+            ..self.options.clone()
+        };
         match run_sync(bridge, &options).await {
             Ok(report) => {
                 self.record(&report, started.elapsed().as_millis() as u64);
@@ -237,10 +335,22 @@ impl Watch {
                     let pushed = report.pushed.clone();
                     let (bridge, studio) = (bridge.clone(), self.studio());
                     tokio::spawn(async move {
-                        let Ok(disk) = super::scan_disk(&dir, false).await else { return };
-                        let Some(result) = super::check::check(&dir, &pushed, &disk.scripts, mode).await else { return };
+                        let Ok(disk) = super::scan_disk(&dir, false).await else {
+                            return;
+                        };
+                        let Some(result) =
+                            super::check::check(&dir, &pushed, &disk.scripts, mode).await
+                        else {
+                            return;
+                        };
                         if let Some(manifest) = load_manifest(&dir).await {
-                            super::publish_analysis(&bridge, &studio, &result, &super::in_step(&manifest, &result, &pushed)).await;
+                            super::publish_analysis(
+                                &bridge,
+                                &studio,
+                                &result,
+                                &super::in_step(&manifest, &result, &pushed),
+                            )
+                            .await;
                         }
                         if result.diagnostics.is_empty() && result.note.is_none() {
                             return;
@@ -261,22 +371,39 @@ impl Watch {
         let bridge = bridge.clone();
         let studio = self.studio();
         tokio::spawn(async move {
-            let _ = bridge.call("sync.stop", json!({}), Some(&studio), Some(5_000.0)).await;
+            let _ = bridge
+                .call("sync.stop", json!({}), Some(&studio), Some(5_000.0))
+                .await;
         });
     }
 }
 
 fn relative(dir: &Path, path: &Path) -> Option<String> {
     let rel = path.strip_prefix(dir).ok()?;
-    Some(rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
+    Some(
+        rel.components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+    )
 }
 
-pub async fn start_watch(bridge: &Arc<StudioBridge>, options: SyncOptions) -> Result<(WatchState, SyncReport, bool)> {
+pub async fn start_watch(
+    bridge: &Arc<StudioBridge>,
+    options: SyncOptions,
+) -> Result<(WatchState, SyncReport, bool)> {
     if let Some(existing) = WATCHES.lock().get(&options.dir).cloned() {
-        return Ok((existing.state.lock().clone(), SyncReport::new(&options.dir, ""), true));
+        return Ok((
+            existing.state.lock().clone(),
+            SyncReport::new(&options.dir, ""),
+            true,
+        ));
     }
     let session = target_session(bridge, options.studio_id.as_deref()).await?;
-    let options = SyncOptions { direction: plan::Direction::Both, ..options };
+    let options = SyncOptions {
+        direction: plan::Direction::Both,
+        ..options
+    };
     let watch = Arc::new(Watch {
         state: Mutex::new(WatchState {
             dir: options.dir.display().to_string(),
@@ -293,7 +420,14 @@ pub async fn start_watch(bridge: &Arc<StudioBridge>, options: SyncOptions) -> Re
         watcher: Mutex::new(None),
     });
 
-    let first = run_sync(bridge, &SyncOptions { studio_id: Some(session.identity.studio_id.clone()), ..options.clone() }).await?;
+    let first = run_sync(
+        bridge,
+        &SyncOptions {
+            studio_id: Some(session.identity.studio_id.clone()),
+            ..options.clone()
+        },
+    )
+    .await?;
     watch.record(&first, 0);
     // Take the tracking token now, so the first poll is not mistaken for a reload.
     watch.poll_studio(bridge, true).await;
@@ -308,8 +442,14 @@ pub async fn start_watch(bridge: &Arc<StudioBridge>, options: SyncOptions) -> Re
         let Ok(event) = event else { return };
         let mut any = false;
         for path in &event.paths {
-            let Some(rel) = relative(&dir, path) else { continue };
-            if rel.is_empty() || rel.split('/').any(|p| p.starts_with('.') && p != ".config") || rel.ends_with(".tmp") || rel == SOURCEMAP {
+            let Some(rel) = relative(&dir, path) else {
+                continue;
+            };
+            if rel.is_empty()
+                || rel.split('/').any(|p| p.starts_with('.') && p != ".config")
+                || rel.ends_with(".tmp")
+                || rel == SOURCEMAP
+            {
                 continue;
             }
             w.pending.lock().files.insert(rel);
@@ -324,7 +464,9 @@ pub async fn start_watch(bridge: &Arc<StudioBridge>, options: SyncOptions) -> Re
         }
     })
     .map_err(ToolError::internal)?;
-    watcher.watch(&options.dir, RecursiveMode::Recursive).map_err(ToolError::internal)?;
+    watcher
+        .watch(&options.dir, RecursiveMode::Recursive)
+        .map_err(ToolError::internal)?;
     *watch.watcher.lock() = Some(watcher);
 
     let mut tasks = Vec::new();
@@ -408,6 +550,10 @@ pub async fn stop_all_watches(bridge: &Arc<StudioBridge>) {
             t.abort();
         }
         let studio = w.studio();
-        let _ = tokio::time::timeout(Duration::from_secs(2), bridge.call("sync.stop", json!({}), Some(&studio), Some(2_000.0))).await;
+        let _ = tokio::time::timeout(
+            Duration::from_secs(2),
+            bridge.call("sync.stop", json!({}), Some(&studio), Some(2_000.0)),
+        )
+        .await;
     }
 }

@@ -67,12 +67,23 @@ fn frame_rgb(r: &Value) -> Result<(Vec<u8>, usize, usize)> {
         ));
     }
     let (w, h) = (u64_of(r, "width") as usize, u64_of(r, "height") as usize);
-    let compressed = STANDARD.decode(str_of(r, "data").unwrap_or("")).map_err(|e| ToolError::internal(format!("bad screenshot payload: {e}")))?;
-    let rgb = png::zstd_decode(&compressed).map_err(|e| ToolError::internal(format!("bad screenshot payload: {e}")))?;
+    let compressed = STANDARD
+        .decode(str_of(r, "data").unwrap_or(""))
+        .map_err(|e| ToolError::internal(format!("bad screenshot payload: {e}")))?;
+    let rgb = png::zstd_decode(&compressed)
+        .map_err(|e| ToolError::internal(format!("bad screenshot payload: {e}")))?;
     if rgb.len() < w * h * 3 {
-        return Err(ToolError::internal(format!("screenshot frame is {} bytes, short of {w}x{h}", rgb.len())));
+        return Err(ToolError::internal(format!(
+            "screenshot frame is {} bytes, short of {w}x{h}",
+            rgb.len()
+        )));
     }
-    match r.get("scaleTo").and_then(Value::as_u64).map(|s| s as usize).filter(|to| w > *to) {
+    match r
+        .get("scaleTo")
+        .and_then(Value::as_u64)
+        .map(|s| s as usize)
+        .filter(|to| w > *to)
+    {
         Some(to) => Ok(png::box_resample(&rgb, w, h, to)),
         None => Ok((rgb, w, h)),
     }
@@ -95,10 +106,18 @@ fn to_png(r: &Value) -> Result<Pixels> {
     let height = u64_of(r, "height") as usize;
     let data = str_of(r, "data").unwrap_or("");
     if str_of(r, "encoding") != Some("zstd-rgb") {
-        return Ok(Pixels { png: data.to_string(), width, height, enlarged: None });
+        return Ok(Pixels {
+            png: data.to_string(),
+            width,
+            height,
+            enlarged: None,
+        });
     }
-    let compressed = STANDARD.decode(data).map_err(|e| ToolError::internal(format!("bad screenshot payload: {e}")))?;
-    let mut rgb = png::zstd_decode(&compressed).map_err(|e| ToolError::internal(format!("bad screenshot payload: {e}")))?;
+    let compressed = STANDARD
+        .decode(data)
+        .map_err(|e| ToolError::internal(format!("bad screenshot payload: {e}")))?;
+    let mut rgb = png::zstd_decode(&compressed)
+        .map_err(|e| ToolError::internal(format!("bad screenshot payload: {e}")))?;
     let (mut w, mut h) = (width, height);
     let scale_to = r.get("scaleTo").and_then(Value::as_u64).map(|s| s as usize);
     if let Some(to) = scale_to.filter(|to| w > *to) {
@@ -115,15 +134,30 @@ fn to_png(r: &Value) -> Result<Pixels> {
         }
     }
     let encoded = png::encode(&rgb, w, h).map_err(ToolError::internal)?;
-    Ok(Pixels { png: STANDARD.encode(encoded), width: w, height: h, enlarged })
+    Ok(Pixels {
+        png: STANDARD.encode(encoded),
+        width: w,
+        height: h,
+        enlarged,
+    })
 }
 
 fn is_playtest(s: &StudioSession) -> bool {
-    s.identity.context.as_deref().unwrap_or("").starts_with("playtest")
+    s.identity
+        .context
+        .as_deref()
+        .unwrap_or("")
+        .starts_with("playtest")
 }
 
 /// A playtest shot takes two sessions: the client captures, the editor decodes.
-async fn playtest_shot(ctx: &Ctx, playtest: &StudioSession, sessions: &[StudioSession], a: &ShotArgs, width: u32) -> Result<Value> {
+async fn playtest_shot(
+    ctx: &Ctx,
+    playtest: &StudioSession,
+    sessions: &[StudioSession],
+    a: &ShotArgs,
+    width: u32,
+) -> Result<Value> {
     let editor = sessions
         .iter()
         .find(|s| s.identity.place_id == playtest.identity.place_id && !is_playtest(s))
@@ -194,7 +228,11 @@ async fn screenshot(ctx: Arc<Ctx>, a: ShotArgs) -> Result<ToolResult> {
         _ => None,
     };
     let n = a.frames.clamp(1, 12) as usize;
-    let width = if n > 1 { frame_width(a.width.unwrap_or(SHEET_WIDTH), n) } else { a.width.unwrap_or(SINGLE_WIDTH) };
+    let width = if n > 1 {
+        frame_width(a.width.unwrap_or(SHEET_WIDTH), n)
+    } else {
+        a.width.unwrap_or(SINGLE_WIDTH)
+    };
     let r = match target.filter(|t| is_playtest(t)) {
         Some(t) => playtest_shot(&ctx, t, &view.list, &a, width).await?,
         None => {
@@ -211,13 +249,19 @@ async fn screenshot(ctx: Arc<Ctx>, a: ShotArgs) -> Result<ToolResult> {
             .await?
         }
     };
-    if let Some(frames) = r.get("frames").and_then(Value::as_array).filter(|f| f.len() > 1) {
+    if let Some(frames) = r
+        .get("frames")
+        .and_then(Value::as_array)
+        .filter(|f| f.len() > 1)
+    {
         return sheet(frames.clone()).await;
     }
     let r = Arc::new(r);
     let decoded = {
         let r = r.clone();
-        tokio::task::spawn_blocking(move || to_png(&r)).await.map_err(ToolError::internal)??
+        tokio::task::spawn_blocking(move || to_png(&r))
+            .await
+            .map_err(ToolError::internal)??
     };
 
     let context = str_of(&r, "context").unwrap_or("");
@@ -247,7 +291,10 @@ async fn screenshot(ctx: Arc<Ctx>, a: ShotArgs) -> Result<ToolResult> {
         ),
         None => format!(" of the {source_w}x{source_h} viewport"),
     };
-    let base = region.and_then(|reg| reg.get("width")).and_then(Value::as_f64).unwrap_or(source_w as f64);
+    let base = region
+        .and_then(|reg| reg.get("width"))
+        .and_then(Value::as_f64)
+        .unwrap_or(source_w as f64);
     let factor = base / decoded.width.max(1) as f64;
     let scale = match decoded.enlarged {
         Some(k) => format!(
@@ -269,7 +316,11 @@ async fn screenshot(ctx: Arc<Ctx>, a: ShotArgs) -> Result<ToolResult> {
     let redraw_failed = str_of(&r, "billboardError")
         .map(|e| format!(" BillboardGuis could not be redrawn ({e}), so any on screen are missing from this image."))
         .unwrap_or_default();
-    let core_gui = if context == "playtest client" { " Roblox's top bar is never captured." } else { "" };
+    let core_gui = if context == "playtest client" {
+        " Roblox's top bar is never captured."
+    } else {
+        ""
+    };
     Ok(image(
         decoded.png,
         format!(
@@ -289,9 +340,13 @@ fn sequence_ms(a: &ShotArgs) -> f64 {
 async fn sheet(frames: Vec<Value>) -> Result<ToolResult> {
     let first = frames[0].clone();
     let times: Vec<String> = frames.iter().map(|f| super::disp(f.get("t"))).collect();
-    let blank = frames.iter().filter(|f| f.get("black") == Some(&Value::Bool(true))).count();
+    let blank = frames
+        .iter()
+        .filter(|f| f.get("black") == Some(&Value::Bool(true)))
+        .count();
     let (encoded, w, h, fw, fh, cols) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let decoded: Vec<(Vec<u8>, usize, usize)> = frames.iter().map(frame_rgb).collect::<Result<_>>()?;
+        let decoded: Vec<(Vec<u8>, usize, usize)> =
+            frames.iter().map(frame_rgb).collect::<Result<_>>()?;
         let cols = sheet_columns(decoded.len());
         let (fw, fh) = (decoded[0].1, decoded[0].2);
         let (rgb, w, h) = png::contact_sheet(&decoded, cols, SHEET_GAP);
@@ -313,7 +368,9 @@ async fn sheet(frames: Vec<Value>) -> Result<ToolResult> {
         )
     });
     let blank_note = if blank > 0 {
-        format!(" WARNING: {blank} of the frames are a single flat colour — Studio was not rendering the 3D view (another tab in front, minimised or covered).")
+        format!(
+            " WARNING: {blank} of the frames are a single flat colour — Studio was not rendering the 3D view (another tab in front, minimised or covered)."
+        )
     } else {
         String::new()
     };
@@ -337,20 +394,7 @@ async fn sheet(frames: Vec<Value>) -> Result<ToolResult> {
 pub fn tools() -> Vec<Tool> {
     vec![define(
         spec("screenshot", "See the Studio viewport").read_only(),
-        "Takes a picture of the Studio viewport and returns it as an image you can actually look at.\n\n\
-         Every other tool here reads the data model — names, properties, numbers — which answers 'is it there' but \
-         never 'does it look right'. A part can be at the correct position, anchored, correctly sized, and still be \
-         buried inside a wall, facing backwards, or hidden behind a GUI. Take a screenshot after building something \
-         visual, and before reporting that it worked.\n\n\
-         It captures the viewport as the user currently sees it, so it shows their camera angle, not a framing of your \
-         choosing. Frame the subject with `viewport op=\"focus\"` first — that is what makes this tool worth calling.\n\n\
-         Works during a playtest too — address it at the playtest's studioId and you get the player's own view, which \
-         is the only way to check what a GUI actually looks like in front of the game. That one is taken on the client \
-         and read back through the editor session, so it is a little slower and needs the editor window still \
-         connected; the caption says `playtest client` when it came from there.\n\n\
-         `frames` (2-12) takes a timed sequence, `intervalMs` apart, returned as one contact sheet: use it to check that \
-         something moves, eases or animates the way it should. Start the motion first (a playtest, or `execute_luau` \
-         in Run mode), then capture.",
+        include_str!("descriptions/screenshot.md"),
         screenshot,
     )]
 }

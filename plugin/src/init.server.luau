@@ -144,7 +144,7 @@ local function canConnect(): (boolean, string?)
 		one line scrolled off the top is easy to miss.
 	]]
 	return false,
-		"client view of a playtest -- Studio forbids client sessions from making HTTP "
+		"client view of a playtest \u{2014} Studio forbids client sessions from making HTTP "
 			.. "requests, so this panel cannot reach the bridge itself. It is MIRRORING "
 			.. "the playtest's server session instead, so the log and the strip below "
 			.. "are live. Switch to the Server view (Test tab, Current: Server) for the "
@@ -539,13 +539,14 @@ local currentStatus: Transport.Status = "disconnected"
 local function refreshMeta()
 	Console.setStatus(
 		currentStatus,
-		string.format(
-			-- Plain words: "sse" and a build hash meant nothing at a glance. The
-			-- build is still in the log and in `status`.
-			"Port %d \u{00B7} %s",
-			Config.getPort(),
-			if Transport.getMode() == "sse" then "Live stream" else "Polling"
-		)
+		-- Plain words: "sse" and a build hash meant nothing at a glance. The build
+		-- is still in the log and in `status`. How it is connected only means
+		-- something while it is.
+		string.format("Port %d", Config.getPort())
+			.. (if currentStatus ~= "connected"
+				then ""
+				elseif Transport.getMode() == "sse" then " \u{00B7} Live stream"
+				else " \u{00B7} Polling")
 	)
 	button:SetActive(currentStatus == "connected")
 end
@@ -799,14 +800,14 @@ local function onStatus(status: Transport.Status, detail: string?)
 	if status == "connected" then
 		Console.log(
 			"ok",
-			string.format("connected to 127.0.0.1:%d", Config.getPort()),
+			string.format("connected to localhost:%d", Config.getPort()),
 			if detail then "(" .. detail .. ")" else nil
 		)
 		-- After the row, not before it: this session's own arrival is not news
 		-- to the client view, which announced its own a moment ago.
 		Mirror.open()
 	elseif status == "connecting" then
-		Console.log("dim", string.format("connecting to 127.0.0.1:%d...", Config.getPort()))
+		Console.log("dim", string.format("connecting to localhost:%d...", Config.getPort()))
 	else
 		Console.log("error", "disconnected", detail)
 	end

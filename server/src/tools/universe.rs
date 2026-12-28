@@ -143,7 +143,10 @@ struct Args {
 }
 
 fn name_of<T: Serialize>(v: T) -> String {
-    serde_json::to_value(v).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
 }
 
 async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
@@ -151,11 +154,19 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
     let universe = cloud::require_universe(a.universe_id.as_deref()).await?;
     cloud::assert_targets_open_place(
         &ctx.bridge,
-        Target { universe_id: Some(&universe), place_id: None, explicit: a.universe_id.is_some(), studio_id: None },
+        Target {
+            universe_id: Some(&universe),
+            place_id: None,
+            explicit: a.universe_id.is_some(),
+            studio_id: None,
+        },
     )
     .await?;
     let op_name = name_of(a.op);
-    let needs_confirm = matches!(a.op, Op::Restart | Op::Message | Op::Ban | Op::Unban | Op::Sell | Op::Schedule | Op::Cancel);
+    let needs_confirm = matches!(
+        a.op,
+        Op::Restart | Op::Message | Op::Ban | Op::Unban | Op::Sell | Op::Schedule | Op::Cancel
+    );
     if needs_confirm && a.confirm != Some(true) {
         return Err(ToolError::hint(
             "NEEDS_CONFIRM",
@@ -169,16 +180,25 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
     }
     match a.op {
         Op::Analytics => {
-            let metric = a.metric.clone().ok_or_else(|| ToolError::bad_params("analytics needs a `metric`, e.g. DailyActiveUsers."))?;
+            let metric = a.metric.clone().ok_or_else(|| {
+                ToolError::bad_params("analytics needs a `metric`, e.g. DailyActiveUsers.")
+            })?;
             let (start, end) = match (&a.start_time, &a.end_time) {
                 (Some(s), Some(e)) => (s.clone(), e.clone()),
                 (None, None) => ops::last_days(a.days.unwrap_or(7)),
-                _ => return Err(ToolError::bad_params("Give both `startTime` and `endTime`, or `days`.")),
+                _ => {
+                    return Err(ToolError::bad_params(
+                        "Give both `startTime` and `endTime`, or `days`.",
+                    ));
+                }
             };
             let q = ops::MetricQuery {
                 universe,
                 metric,
-                granularity: a.granularity.map(name_of).unwrap_or_else(|| "OneDay".into()),
+                granularity: a
+                    .granularity
+                    .map(name_of)
+                    .unwrap_or_else(|| "OneDay".into()),
                 start,
                 end,
                 breakdown: a.breakdown.clone(),
@@ -199,7 +219,10 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
             Ok(table(
                 &["id", "title", "start", "end", "visibility"],
                 &items,
-                PageMeta { more: more.then(|| "More events exist: raise `limit`.".into()), ..Default::default() },
+                PageMeta {
+                    more: more.then(|| "More events exist: raise `limit`.".into()),
+                    ..Default::default()
+                },
             ))
         }
         Op::Schedule => {
@@ -217,21 +240,41 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
                 },
             )
             .await?;
-            Ok(json(&saved, Some("Players can see this on the experience's page and RSVP to it.")))
+            Ok(json(
+                &saved,
+                Some("Players can see this on the experience's page and RSVP to it."),
+            ))
         }
         Op::Cancel => {
-            let id = a.event_id.as_deref().ok_or_else(|| ToolError::bad_params("cancel needs an `eventId`. List them with `op=\"events\"`."))?;
+            let id = a.event_id.as_deref().ok_or_else(|| {
+                ToolError::bad_params("cancel needs an `eventId`. List them with `op=\"events\"`.")
+            })?;
             Ok(json(&ops::cancel_event(&credentials, id).await?, None))
         }
         Op::Restart => {
-            let places = a.place_id.as_ref().map(|p| vec![p.parse::<i64>().unwrap_or(0)]);
-            Ok(json(&live::restart_servers(&credentials, &universe, places, a.bleed_off_minutes).await?, None))
+            let places = a
+                .place_id
+                .as_ref()
+                .map(|p| vec![p.parse::<i64>().unwrap_or(0)]);
+            Ok(json(
+                &live::restart_servers(&credentials, &universe, places, a.bleed_off_minutes)
+                    .await?,
+                None,
+            ))
         }
         Op::Message => {
-            let (Some(topic), Some(message)) = (a.topic.as_deref().filter(|t| !t.is_empty()), a.message.as_deref()) else {
-                return Err(ToolError::bad_params("message needs both `topic` and `message`."));
+            let (Some(topic), Some(message)) = (
+                a.topic.as_deref().filter(|t| !t.is_empty()),
+                a.message.as_deref(),
+            ) else {
+                return Err(ToolError::bad_params(
+                    "message needs both `topic` and `message`.",
+                ));
             };
-            Ok(json(&live::publish_message(&credentials, &universe, topic, message).await?, None))
+            Ok(json(
+                &live::publish_message(&credentials, &universe, topic, message).await?,
+                None,
+            ))
         }
         Op::Bans => {
             let found = live::list_restrictions(&credentials, &universe, a.limit).await?;
@@ -239,21 +282,37 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
             if items.is_empty() {
                 return Ok(text("Nobody is restricted in this experience."));
             }
-            Ok(table(&["user", "active", "duration", "reason", "updated"], items, PageMeta::default()))
+            Ok(table(
+                &["user", "active", "duration", "reason", "updated"],
+                items,
+                PageMeta::default(),
+            ))
         }
         Op::Products => {
-            let items = ops::list_items(&credentials, &universe, a.kind.map(name_of).as_deref()).await?;
+            let items =
+                ops::list_items(&credentials, &universe, a.kind.map(name_of).as_deref()).await?;
             if items.is_empty() {
-                return Ok(text("This game has no developer products or game passes yet."));
+                return Ok(text(
+                    "This game has no developer products or game passes yet.",
+                ));
             }
             let more = format!(
                 "{} item(s). A script sells a product with MarketplaceService:PromptProductPurchase and a pass with PromptGamePassPurchase.",
                 items.len()
             );
-            Ok(table(&["kind", "id", "name", "price", "forSale", "created"], &items, PageMeta { more: Some(more), ..Default::default() }))
+            Ok(table(
+                &["kind", "id", "name", "price", "forSale", "created"],
+                &items,
+                PageMeta {
+                    more: Some(more),
+                    ..Default::default()
+                },
+            ))
         }
         Op::Sell => {
-            let kind = a.kind.ok_or_else(|| ToolError::bad_params("sell needs a `kind`: \"product\" or \"pass\"."))?;
+            let kind = a.kind.ok_or_else(|| {
+                ToolError::bad_params("sell needs a `kind`: \"product\" or \"pass\".")
+            })?;
             let kind = name_of(kind);
             let saved = ops::save_item(
                 &credentials,
@@ -280,26 +339,59 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
         }
         Op::Servers => {
             let place = cloud::require_place(a.place_id.as_deref()).await?;
-            let found = live::list_game_servers(&credentials, &live::Place { universe: &universe, place: &place }, a.limit, a.filter.clone()).await?;
+            let found = live::list_game_servers(
+                &credentials,
+                &live::Place {
+                    universe: &universe,
+                    place: &place,
+                },
+                a.limit,
+                a.filter.clone(),
+            )
+            .await?;
             let items = super::arr_of(&found, "items");
-            let partial = if found.get("partial") == Some(&Value::Bool(true)) { " Roblox returned a partial list; try again shortly." } else { "" };
+            let partial = if found.get("partial") == Some(&Value::Bool(true)) {
+                " Roblox returned a partial list; try again shortly."
+            } else {
+                ""
+            };
             if items.is_empty() {
-                return Ok(text(format!("No servers are running for place {place}.{partial}")));
+                return Ok(text(format!(
+                    "No servers are running for place {place}.{partial}"
+                )));
             }
             let more = format!(
                 "{} server(s){}. Read one with `op=\"logs\" jobId=...`.{partial}",
                 items.len(),
-                if found.get("more") == Some(&Value::Bool(true)) { ", more available — raise `limit`" } else { "" }
+                if found.get("more") == Some(&Value::Bool(true)) {
+                    ", more available — raise `limit`"
+                } else {
+                    ""
+                }
             );
-            Ok(table(&["jobId", "status", "players", "uptime", "fps", "memoryMb", "version"], items, PageMeta { more: Some(more), ..Default::default() }))
+            Ok(table(
+                &[
+                    "jobId", "status", "players", "uptime", "fps", "memoryMb", "version",
+                ],
+                items,
+                PageMeta {
+                    more: Some(more),
+                    ..Default::default()
+                },
+            ))
         }
         Op::Logs => {
-            let job = a.job_id.as_deref().ok_or_else(|| ToolError::bad_params("logs needs a `jobId`. List them with `op=\"servers\"`."))?;
+            let job = a.job_id.as_deref().ok_or_else(|| {
+                ToolError::bad_params("logs needs a `jobId`. List them with `op=\"servers\"`.")
+            })?;
             let place = cloud::require_place(a.place_id.as_deref()).await?;
             let severity = a.severity.map(name_of);
             let found = live::list_server_logs(
                 &credentials,
-                &live::Place { universe: &universe, place: &place },
+                &live::Place {
+                    universe: &universe,
+                    place: &place,
+                },
                 job,
                 a.limit,
                 severity.as_deref(),
@@ -311,7 +403,10 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
                 return Ok(text(format!(
                     "No {} logs for {job}{}. Logs arrive about three minutes after they are written, and a wrong `placeId` also reads as empty.",
                     severity.as_deref().unwrap_or("error or warning"),
-                    a.search.as_ref().map(|s| format!(" matching \"{s}\"")).unwrap_or_default()
+                    a.search
+                        .as_ref()
+                        .map(|s| format!(" matching \"{s}\""))
+                        .unwrap_or_default()
                 )));
             }
             let d = |e: &Value, k: &str| super::disp(e.get(k));
@@ -323,11 +418,20 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
                         d(e, "time"),
                         d(e, "level"),
                         d(e, "message"),
-                        e.get("repeats").filter(|r| !r.is_null()).map(|r| format!("  (+{} similar)", super::disp(Some(r)))).unwrap_or_default()
+                        e.get("repeats")
+                            .filter(|r| !r.is_null())
+                            .map(|r| format!("  (+{} similar)", super::disp(Some(r))))
+                            .unwrap_or_default()
                     )];
                     // Parsed frames name the script by its place path, ready for script_read.
                     if let Some(frames) = e.get("frames").and_then(Value::as_array) {
-                        block.push(frames.iter().map(|f| format!("  at {}", super::disp(Some(f)))).collect::<Vec<_>>().join("\n"));
+                        block.push(
+                            frames
+                                .iter()
+                                .map(|f| format!("  at {}", super::disp(Some(f))))
+                                .collect::<Vec<_>>()
+                                .join("\n"),
+                        );
                     } else if let Some(stack) = super::str_of(e, "stack") {
                         block.push(format!("  {}", stack.trim().replace('\n', "\n  ")));
                     }
@@ -340,14 +444,25 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
             Ok(text(format!(
                 "{}{}",
                 lines.join("\n"),
-                if found.get("more") == Some(&Value::Bool(true)) { "\n\n[more available — raise `limit` or narrow with `search`]" } else { "" }
+                if found.get("more") == Some(&Value::Bool(true)) {
+                    "\n\n[more available — raise `limit` or narrow with `search`]"
+                } else {
+                    ""
+                }
             )))
         }
         Op::User | Op::Inventory | Op::Ban | Op::Unban => {
-            let user = a.user_id.as_deref().filter(|u| !u.is_empty()).ok_or_else(|| ToolError::bad_params(format!("{op_name} needs a `userId`.")))?;
+            let user = a
+                .user_id
+                .as_deref()
+                .filter(|u| !u.is_empty())
+                .ok_or_else(|| ToolError::bad_params(format!("{op_name} needs a `userId`.")))?;
             match a.op {
                 Op::User => Ok(json(&live::get_user(&credentials, user).await?, None)),
-                Op::Inventory => Ok(json(&live::get_inventory(&credentials, user, a.limit, a.filter.clone()).await?, None)),
+                Op::Inventory => Ok(json(
+                    &live::get_inventory(&credentials, user, a.limit, a.filter.clone()).await?,
+                    None,
+                )),
                 _ => Ok(json(
                     &live::set_restriction(
                         &credentials,
@@ -373,35 +488,7 @@ async fn universe(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
 pub fn tools() -> Vec<Tool> {
     vec![define(
         spec("universe", "Operate the live game").destructive(true),
-        "Acts on the PUBLISHED experience and the people in it — not on the place open in Studio.\n\n\
-         `restart` rolls live servers onto the version you just published. Publishing on its own changes nothing for \
-         anyone already playing: they stay on their server, running the old code, until it empties. This is the step \
-         people forget. By default it bleeds off over 10 minutes — matchmaking stops and players finish what they are \
-         doing — rather than shutting servers down under them, which is what Roblox's own default does.\n\n\
-         `message` publishes to MessagingService, reaching every live server at once. Only servers with a \
-         `SubscribeAsync` listener on that exact topic receive it, and nothing reports whether anything was listening, so \
-         success here does not mean delivery.\n\n\
-         `ban` and `unban` set a player's game-join restriction. A ban with no `durationSeconds` is PERMANENT. \
-         `displayReason` is shown to the player; `privateReason` is for your records. Scope it to one place with \
-         `placeId`, or leave that out to cover the whole experience. `bans` lists who is currently restricted.\n\n\
-         `user` looks up a user id — the name-to-id step most other calls need. `inventory` reports what someone owns: \
-         passes, badges, assets.\n\n\
-         `servers` lists the place's live servers — players, uptime, frame rate, memory, version — and `logs` reads one \
-         server's errors and warnings by its `jobId`, with stack traces and structured-log context. That is where a \
-         player's bug report actually happened; Studio only shows your own test. Roblox keeps warnings and errors only, \
-         and they arrive about three minutes after they are written.\n\n\
-         `products` lists the game's developer products and game passes with their ids and prices — the ids a purchase \
-         script needs. `sell` creates one, or changes one given `itemId`. Creating checks the name first, so a retried \
-         create cannot leave two \"100 Coins\" products.\n\n\
-         `analytics` reads the game's own numbers over a date range: players, revenue, retention, crashes, frame rate, as \
-         a time series, optionally split by a `breakdown` such as Platform or Country. Common metrics: DailyActiveUsers, \
-         Visits, DailyRevenue, PayingUsers, ForwardD1Retention, AverageSessionLengthMinutes, PeakConcurrentPlayers, \
-         ClientCrashCount, ClientFpsP50. Give `days` for the last N whole UTC days, or `startTime` and `endTime`.\n\n\
-         `events` lists the game's scheduled events, or reads one by `eventId`. `schedule` creates one (`title`, \
-         `startTime`, `endTime`) or changes one given `eventId`; `cancel` deletes it. Players see these on the \
-         experience's page.\n\n\
-         Everything here needs an Open Cloud key and a universe id. The user sets both once with `cloud` in the Studio \
-         panel.",
+        include_str!("descriptions/universe.md"),
         universe,
     )]
 }

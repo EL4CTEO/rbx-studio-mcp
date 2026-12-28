@@ -7,7 +7,8 @@ use std::io::{Read, Write};
 
 /// Decompresses the plugin's Zstd frame.
 pub fn zstd_decode(bytes: &[u8]) -> std::io::Result<Vec<u8>> {
-    let mut decoder = ruzstd::decoding::StreamingDecoder::new(bytes).map_err(std::io::Error::other)?;
+    let mut decoder =
+        ruzstd::decoding::StreamingDecoder::new(bytes).map_err(std::io::Error::other)?;
     let mut out = Vec::new();
     decoder.read_to_end(&mut out)?;
     Ok(out)
@@ -26,14 +27,21 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
 pub fn encode(rgb: &[u8], width: usize, height: usize) -> Result<Vec<u8>, String> {
     let stride = width * 3;
     if rgb.len() < stride * height {
-        return Err(format!("pixel data is {} bytes, short of the {} needed for {width}x{height}", rgb.len(), stride * height));
+        return Err(format!(
+            "pixel data is {} bytes, short of the {} needed for {width}x{height}",
+            rgb.len(),
+            stride * height
+        ));
     }
     let mut raw = Vec::with_capacity((stride + 1) * height);
     for row in rgb.chunks_exact(stride).take(height) {
         raw.push(0);
         raw.extend_from_slice(row);
     }
-    let mut z = flate2::write::ZlibEncoder::new(Vec::with_capacity(raw.len() / 4), flate2::Compression::new(6));
+    let mut z = flate2::write::ZlibEncoder::new(
+        Vec::with_capacity(raw.len() / 4),
+        flate2::Compression::new(6),
+    );
     z.write_all(&raw).map_err(|e| e.to_string())?;
     let compressed = z.finish().map_err(|e| e.to_string())?;
 
@@ -60,7 +68,12 @@ struct Coverage {
 fn coverage(in_size: usize, out_size: usize) -> Coverage {
     let span = in_size as f64 / out_size as f64;
     let taps = span.ceil() as usize + 1;
-    let mut c = Coverage { first: vec![0; out_size], count: vec![0; out_size], weight: vec![0.0; out_size * taps], taps };
+    let mut c = Coverage {
+        first: vec![0; out_size],
+        count: vec![0; out_size],
+        weight: vec![0.0; out_size * taps],
+        taps,
+    };
     for out in 0..out_size {
         let from = out as f64 * span;
         let to = from + span;
@@ -69,7 +82,8 @@ fn coverage(in_size: usize, out_size: usize) -> Coverage {
         c.first[out] = low;
         c.count[out] = high - low;
         for source in low..high {
-            let w = ((to.min(source as f64 + 1.0) - from.max(source as f64)).max(0.0) / span) as f32;
+            let w =
+                ((to.min(source as f64 + 1.0) - from.max(source as f64)).max(0.0) / span) as f32;
             c.weight[out * taps + source - low] = w;
         }
     }
@@ -77,11 +91,18 @@ fn coverage(in_size: usize, out_size: usize) -> Coverage {
 }
 
 /// Area-weighted downscale to `out_width`; never scales up.
-pub fn box_resample(rgb: &[u8], width: usize, height: usize, out_width: usize) -> (Vec<u8>, usize, usize) {
+pub fn box_resample(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    out_width: usize,
+) -> (Vec<u8>, usize, usize) {
     if out_width >= width {
         return (rgb.to_vec(), width, height);
     }
-    let out_height = ((height * out_width) as f64 / width as f64).round().max(1.0) as usize;
+    let out_height = ((height * out_width) as f64 / width as f64)
+        .round()
+        .max(1.0) as usize;
     let across = coverage(width, out_width);
     let mut wide = vec![0f32; out_width * height * 3];
     for row in 0..height {
@@ -118,19 +139,25 @@ pub fn box_resample(rgb: &[u8], width: usize, height: usize, out_width: usize) -
                 *s += v * w;
             }
         }
-        for (dst, s) in result[out * row_len..(out + 1) * row_len].iter_mut().zip(&sums) {
+        for (dst, s) in result[out * row_len..(out + 1) * row_len]
+            .iter_mut()
+            .zip(&sums)
+        {
             *dst = s.round().clamp(0.0, 255.0) as u8;
         }
     }
     (result, out_width, out_height)
 }
 
-/// Whole-factor nearest-neighbour enlargement: no detail added, none invented.
 /// Lays frames out left to right, top to bottom, on a dark background.
 ///
 /// Frames may differ in size (a resize mid-sequence); each sits in a cell as
 /// big as the largest one. Returns the sheet and its size.
-pub fn contact_sheet(frames: &[(Vec<u8>, usize, usize)], cols: usize, gap: usize) -> (Vec<u8>, usize, usize) {
+pub fn contact_sheet(
+    frames: &[(Vec<u8>, usize, usize)],
+    cols: usize,
+    gap: usize,
+) -> (Vec<u8>, usize, usize) {
     const BACKGROUND: [u8; 3] = [24, 24, 24];
     let cols = cols.clamp(1, frames.len().max(1));
     let rows = frames.len().div_ceil(cols);
@@ -150,7 +177,13 @@ pub fn contact_sheet(frames: &[(Vec<u8>, usize, usize)], cols: usize, gap: usize
     (out, width, height)
 }
 
-pub fn upscale_nearest(rgb: &[u8], width: usize, height: usize, factor: usize) -> (Vec<u8>, usize, usize) {
+/// Whole-factor nearest-neighbour enlargement: no detail added, none invented.
+pub fn upscale_nearest(
+    rgb: &[u8],
+    width: usize,
+    height: usize,
+    factor: usize,
+) -> (Vec<u8>, usize, usize) {
     if factor <= 1 {
         return (rgb.to_vec(), width, height);
     }

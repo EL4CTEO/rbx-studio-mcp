@@ -13,7 +13,8 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
 
-const DUMP_URL: &str = "https://raw.githubusercontent.com/MaximumADHD/Roblox-Client-Tracker/roblox/API-Dump.json";
+const DUMP_URL: &str =
+    "https://raw.githubusercontent.com/MaximumADHD/Roblox-Client-Tracker/roblox/API-Dump.json";
 const CACHE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 const RETRY_AFTER_MS: u64 = 60_000;
 
@@ -132,7 +133,11 @@ pub struct Index {
 
 impl Index {
     fn new(classes: HashMap<String, Class>) -> Self {
-        Self { classes, properties: Default::default(), restrictions: Default::default() }
+        Self {
+            classes,
+            properties: Default::default(),
+            restrictions: Default::default(),
+        }
     }
 
     /// Walks the inheritance chain, most-derived first, each name once.
@@ -148,7 +153,11 @@ impl Index {
                 }
             }
             guard += 1;
-            current = if c.s.is_empty() || guard > 64 { None } else { self.classes.get_key_value(&c.s) };
+            current = if c.s.is_empty() || guard > 64 {
+                None
+            } else {
+                self.classes.get_key_value(&c.s)
+            };
         }
         out.into_iter()
     }
@@ -182,12 +191,29 @@ fn reduce(raw: RawDump) -> HashMap<String, Class> {
                             _ => 0,
                         };
                     }
-                    let (t, cat) = m.value_type.map(|v| (v.name, v.category)).unwrap_or(("unknown".into(), "unknown".into()));
-                    Prop { n: m.name, t, c: cat, r, w, f }
+                    let (t, cat) = m
+                        .value_type
+                        .map(|v| (v.name, v.category))
+                        .unwrap_or(("unknown".into(), "unknown".into()));
+                    Prop {
+                        n: m.name,
+                        t,
+                        c: cat,
+                        r,
+                        w,
+                        f,
+                    }
                 })
                 .collect();
             let d = c.tags.iter().any(|t| t.as_str() == Some("Deprecated"));
-            (c.name, Class { s: c.superclass, p: props, d })
+            (
+                c.name,
+                Class {
+                    s: c.superclass,
+                    p: props,
+                    d,
+                },
+            )
         })
         .collect()
 }
@@ -209,7 +235,9 @@ static LOADER: LazyLock<Loader> = LazyLock::new(|| Loader {
 });
 
 fn cache_path() -> PathBuf {
-    std::env::temp_dir().join("roblox-studio-mcp").join("api-index.v3.json")
+    std::env::temp_dir()
+        .join("roblox-studio-mcp")
+        .join("api-index.v3.json")
 }
 
 fn now() -> u64 {
@@ -228,7 +256,12 @@ async fn read_cache() -> Option<(HashMap<String, Class>, u64)> {
 }
 
 async fn download() -> Option<HashMap<String, Class>> {
-    let response = reqwest::Client::new().get(DUMP_URL).timeout(Duration::from_secs(15)).send().await.ok()?;
+    let response = reqwest::Client::new()
+        .get(DUMP_URL)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -239,7 +272,10 @@ async fn download() -> Option<HashMap<String, Class>> {
         // Written beside the real file and renamed over it: processes share it.
         let path = cache_path();
         let staging = path.with_extension(format!("{}.tmp", std::process::id()));
-        let file = CacheFile { fetched_at: now(), classes };
+        let file = CacheFile {
+            fetched_at: now(),
+            classes,
+        };
         let written = std::fs::create_dir_all(path.parent()?)
             .and_then(|_| std::fs::write(&staging, serde_json::to_vec(&file).unwrap_or_default()))
             .and_then(|_| std::fs::rename(&staging, &path));
@@ -262,7 +298,9 @@ fn install(classes: HashMap<String, Class>, fetched_at: u64) -> Arc<Index> {
 /// Swaps a newer dump in behind the calls already being served.
 fn refresh_in_background() {
     tokio::spawn(async {
-        let Ok(_guard) = LOADER.load.try_lock() else { return };
+        let Ok(_guard) = LOADER.load.try_lock() else {
+            return;
+        };
         match download().await {
             Some(classes) => {
                 install(classes, now());
@@ -322,12 +360,21 @@ fn restriction_of(p: &Prop, declared_by: &str) -> Option<PropertyRestriction> {
     if !not_scriptable && !read_blocked && !write_blocked {
         return None;
     }
-    let capability = if write_blocked { &p.w } else if read_blocked { &p.r } else { "" };
+    let capability = if write_blocked {
+        &p.w
+    } else if read_blocked {
+        &p.r
+    } else {
+        ""
+    };
     Some(PropertyRestriction {
         name: p.n.clone(),
         declared_by: declared_by.into(),
         value_type: p.t.clone(),
-        capability: capability.strip_suffix("Security").unwrap_or(capability).to_string(),
+        capability: capability
+            .strip_suffix("Security")
+            .unwrap_or(capability)
+            .to_string(),
         blocked: if not_scriptable || (read_blocked && write_blocked) {
             "read or write"
         } else if read_blocked {
@@ -342,14 +389,21 @@ fn restriction_of(p: &Prop, declared_by: &str) -> Option<PropertyRestriction> {
 
 /// Every property of a class plugin identity cannot fully use, by name.
 pub async fn restrictions_of(class: &str) -> Arc<HashMap<String, PropertyRestriction>> {
-    let Some(index) = index().await else { return Arc::default() };
+    let Some(index) = index().await else {
+        return Arc::default();
+    };
     if let Some(hit) = index.restrictions.lock().get(class) {
         return hit.clone();
     }
-    let found: HashMap<String, PropertyRestriction> =
-        index.chain(class).filter_map(|(owner, p)| restriction_of(p, owner).map(|r| (p.n.clone(), r))).collect();
+    let found: HashMap<String, PropertyRestriction> = index
+        .chain(class)
+        .filter_map(|(owner, p)| restriction_of(p, owner).map(|r| (p.n.clone(), r)))
+        .collect();
     let found = Arc::new(found);
-    index.restrictions.lock().insert(class.into(), found.clone());
+    index
+        .restrictions
+        .lock()
+        .insert(class.into(), found.clone());
     found
 }
 
@@ -360,13 +414,19 @@ pub fn describe_restriction(r: &PropertyRestriction) -> String {
     format!(
         "restricted to {} identity, so no plugin can {}",
         r.capability,
-        if r.blocked == "read" { "read it" } else { "set it" }
+        if r.blocked == "read" {
+            "read it"
+        } else {
+            "set it"
+        }
     )
 }
 
 /// Every readable property, most-derived class first.
 pub async fn properties_of(class: &str) -> Arc<Vec<PropertyInfo>> {
-    let Some(index) = index().await else { return Arc::default() };
+    let Some(index) = index().await else {
+        return Arc::default();
+    };
     if let Some(hit) = index.properties.lock().get(class) {
         return hit.clone();
     }
@@ -389,14 +449,30 @@ pub async fn properties_of(class: &str) -> Arc<Vec<PropertyInfo>> {
 
 const STRUCTURAL: [&str; 4] = ["Name", "Parent", "ClassName", "Archivable"];
 const DERIVED: [&str; 17] = [
-    "BrickColor", "Rotation", "Axis", "SecondaryAxis", "WorldAxis", "WorldSecondaryAxis", "WorldCFrame",
-    "AssemblyLinearVelocity", "AssemblyAngularVelocity", "Jump", "Sit", "PlatformStand", "TargetPoint",
-    "WalkToPart", "WalkToPoint", "ColorMap", "ColorMapContent",
+    "BrickColor",
+    "Rotation",
+    "Axis",
+    "SecondaryAxis",
+    "WorldAxis",
+    "WorldSecondaryAxis",
+    "WorldCFrame",
+    "AssemblyLinearVelocity",
+    "AssemblyAngularVelocity",
+    "Jump",
+    "Sit",
+    "PlatformStand",
+    "TargetPoint",
+    "WalkToPart",
+    "WalkToPoint",
+    "ColorMap",
+    "ColorMapContent",
 ];
 
 /// Properties worth writing into a build file.
 pub async fn buildable_properties(class: &str) -> Vec<PropertyInfo> {
-    let Some(index) = index().await else { return vec![] };
+    let Some(index) = index().await else {
+        return vec![];
+    };
     index
         .chain(class)
         .filter(|(_, p)| {
@@ -420,13 +496,44 @@ pub async fn buildable_properties(class: &str) -> Vec<PropertyInfo> {
 const GENERIC_BASES: [&str; 2] = ["Instance", "PVInstance"];
 const STANDARD_LIMIT: usize = 25;
 const PRIORITY: [&str; 25] = [
-    "Size", "Position", "CFrame", "Orientation", "Anchored", "CanCollide", "Transparency", "Color", "BrickColor",
-    "Material", "Shape", "Visible", "Enabled", "Disabled", "Text", "Value", "Source", "Image", "MeshId", "SoundId",
-    "Health", "MaxHealth", "WalkSpeed", "PrimaryPart", "RunContext",
+    "Size",
+    "Position",
+    "CFrame",
+    "Orientation",
+    "Anchored",
+    "CanCollide",
+    "Transparency",
+    "Color",
+    "BrickColor",
+    "Material",
+    "Shape",
+    "Visible",
+    "Enabled",
+    "Disabled",
+    "Text",
+    "Value",
+    "Source",
+    "Image",
+    "MeshId",
+    "SoundId",
+    "Health",
+    "MaxHealth",
+    "WalkSpeed",
+    "PrimaryPart",
+    "RunContext",
 ];
 const STANDARD_NOISE: [&str; 11] = [
-    "Rotation", "AssemblyLinearVelocity", "AssemblyAngularVelocity", "AudioCanCollide", "LocalTransparencyModifier",
-    "BackSurface", "BottomSurface", "FrontSurface", "LeftSurface", "RightSurface", "TopSurface",
+    "Rotation",
+    "AssemblyLinearVelocity",
+    "AssemblyAngularVelocity",
+    "AudioCanCollide",
+    "LocalTransparencyModifier",
+    "BackSurface",
+    "BottomSurface",
+    "FrontSurface",
+    "LeftSurface",
+    "RightSurface",
+    "TopSurface",
 ];
 
 /// The properties worth showing at `detail: "standard"`.
@@ -438,16 +545,35 @@ pub async fn standard_properties(class: &str) -> Vec<String> {
     let useful: Vec<&PropertyInfo> = all
         .iter()
         .filter(|p| {
-            !GENERIC_BASES.contains(&p.declared_by.as_str()) && !p.deprecated && !p.read_only && !STANDARD_NOISE.contains(&p.name.as_str())
+            !GENERIC_BASES.contains(&p.declared_by.as_str())
+                && !p.deprecated
+                && !p.read_only
+                && !STANDARD_NOISE.contains(&p.name.as_str())
         })
         .collect();
-    let chosen: Vec<&PropertyInfo> =
-        if useful.is_empty() { all.iter().filter(|p| !p.deprecated && !p.read_only).collect() } else { useful };
+    let chosen: Vec<&PropertyInfo> = if useful.is_empty() {
+        all.iter()
+            .filter(|p| !p.deprecated && !p.read_only)
+            .collect()
+    } else {
+        useful
+    };
     let mut ranked: Vec<&str> = chosen.iter().map(|p| p.name.as_str()).collect();
     // Stable sort: ties keep dump order, which is most-derived first.
-    ranked.sort_by_key(|name| PRIORITY.iter().position(|p| p == name).unwrap_or(usize::MAX));
+    ranked.sort_by_key(|name| {
+        PRIORITY
+            .iter()
+            .position(|p| p == name)
+            .unwrap_or(usize::MAX)
+    });
     let mut names = vec!["Name".to_string()];
-    names.extend(ranked.into_iter().take(STANDARD_LIMIT).filter(|n| *n != "Name").map(str::to_string));
+    names.extend(
+        ranked
+            .into_iter()
+            .take(STANDARD_LIMIT)
+            .filter(|n| *n != "Name")
+            .map(str::to_string),
+    );
     names
 }
 
@@ -459,7 +585,11 @@ fn close_matches<'a>(attempted: &str, candidates: impl Iterator<Item = &'a str>)
         .filter(|(d, _)| *d <= limit)
         .collect();
     scored.sort_by_key(|(d, _)| *d);
-    scored.into_iter().take(5).map(|(_, n)| n.to_string()).collect()
+    scored
+        .into_iter()
+        .take(5)
+        .map(|(_, n)| n.to_string())
+        .collect()
 }
 
 pub async fn suggest_property(class: &str, attempted: &str) -> Vec<String> {
@@ -474,17 +604,27 @@ pub async fn class_deprecated(class: &str) -> Option<bool> {
 
 /// Whether `class` (or a base) has a property `name` tagged Deprecated.
 pub async fn property_deprecated(class: &str, name: &str) -> bool {
-    properties_of(class).await.iter().any(|p| p.name == name && p.deprecated)
+    properties_of(class)
+        .await
+        .iter()
+        .any(|p| p.name == name && p.deprecated)
 }
 
 /// Close matches among the class's current (not deprecated) properties.
 pub async fn suggest_live_property(class: &str, attempted: &str) -> Vec<String> {
     let all = properties_of(class).await;
-    close_matches(attempted, all.iter().filter(|p| !p.deprecated).map(|p| p.name.as_str()))
+    close_matches(
+        attempted,
+        all.iter()
+            .filter(|p| !p.deprecated)
+            .map(|p| p.name.as_str()),
+    )
 }
 
 pub async fn suggest_class(attempted: &str) -> Vec<String> {
-    let Some(index) = index().await else { return vec![] };
+    let Some(index) = index().await else {
+        return vec![];
+    };
     let mut names: Vec<&str> = index.classes.keys().map(String::as_str).collect();
     names.sort_unstable();
     close_matches(attempted, names.into_iter())

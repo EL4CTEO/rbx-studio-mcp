@@ -28,7 +28,9 @@ fn parse_port(args: &[String]) -> Result<u16, String> {
             Some(v) => Some(v.clone()),
             None => return Err("Missing value for --port".into()),
         },
-        None => std::env::var("ROBLOX_STUDIO_MCP_PORT").ok().filter(|v| !v.is_empty()),
+        None => std::env::var("ROBLOX_STUDIO_MCP_PORT")
+            .ok()
+            .filter(|v| !v.is_empty()),
     };
     match raw {
         None => Ok(DEFAULT_PORT),
@@ -45,7 +47,9 @@ fn parent_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
         // SAFETY: plain Win32 calls on a handle we own and close.
         unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
@@ -70,7 +74,8 @@ fn parent_pid() -> Option<u32> {
     {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
         use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+            CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+            TH32CS_SNAPPROCESS,
         };
         let me = std::process::id();
         // SAFETY: a process snapshot walked and closed in this scope.
@@ -112,7 +117,10 @@ fn main() {
     }
     if args.iter().any(|a| a == "--install-plugin") {
         match doctor::install_plugin() {
-            Ok(path) => eprintln!("Studio plugin installed at {}. Open Studio and look for the Studio MCP button.", path.display()),
+            Ok(path) => eprintln!(
+                "Studio plugin installed at {}. Open Studio and look for the Studio MCP button.",
+                path.display()
+            ),
             Err(e) => {
                 eprintln!("Could not install the plugin: {e}");
                 std::process::exit(1);
@@ -128,7 +136,10 @@ fn main() {
         }
     };
 
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("tokio runtime");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
 
     if args.iter().any(|a| a == "doctor" || a == "--doctor") {
         let code = runtime.block_on(doctor::run(port));
@@ -157,7 +168,9 @@ async fn serve(bridge: Arc<StudioBridge>) {
     // The parent dying without closing our stdin would otherwise strand the port.
     let parent = parent_pid().filter(|p| *p > 0);
     let orphaned = async move {
-        let Some(parent) = parent else { return std::future::pending::<()>().await };
+        let Some(parent) = parent else {
+            return std::future::pending::<()>().await;
+        };
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
             if !parent_alive(parent) {
@@ -169,7 +182,9 @@ async fn serve(bridge: Arc<StudioBridge>) {
     let interrupted = async {
         #[cfg(unix)]
         {
-            let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
+            let mut term =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                    .expect("signal");
             tokio::select! {
                 _ = tokio::signal::ctrl_c() => {},
                 _ = term.recv() => {},

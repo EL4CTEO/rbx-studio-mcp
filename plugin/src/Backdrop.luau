@@ -23,6 +23,12 @@ type Effect = {
 	click: ((x: number, y: number, tint: Color3) -> ())?,
 }
 
+-- Below zero, because a plugin widget draws with ZIndexBehavior.Global: at 2 or 3 the
+-- bright points were painted over the log, whose text sits at 1.
+local Z_FAR = -3
+local Z_NEAR = -2
+local Z_TOP = -1
+
 local host: Frame? = nil
 local layer: Frame? = nil
 local effect: Effect? = nil
@@ -37,6 +43,7 @@ local function frame(parent: Instance, size: Vector2, color: Color3, transparenc
 	f.Size = UDim2.fromOffset(size.X, size.Y)
 	f.BackgroundColor3 = color
 	f.BackgroundTransparency = transparency
+	f.ZIndex = Z_FAR
 	f.Parent = parent
 	return f
 end
@@ -169,7 +176,7 @@ local function constellation(root: Frame, color: Color3): Effect
 			end
 			local dot = frame(root, Vector2.new(4, 4), tint, 0.2)
 			dot.Rotation = 45
-			dot.ZIndex = 2
+			dot.ZIndex = Z_NEAR
 			table.insert(pulses, { line = random:NextInteger(1, #ends), t = 0, f = dot, flip = random:NextNumber() < 0.5 })
 		end,
 		click = function(x, y, _tint)
@@ -208,6 +215,7 @@ end
 local function embers(root: Frame, color: Color3): Effect
 	local warm = { color, Color3.fromRGB(255, 196, 92), Color3.fromRGB(255, 92, 60) }
 	local heat = Instance.new("Frame")
+	heat.ZIndex = Z_FAR
 	heat.AnchorPoint = Vector2.new(0.5, 1)
 	heat.Position = UDim2.fromScale(0.5, 1)
 	heat.Size = UDim2.new(1, 0, 0.35, 0)
@@ -343,6 +351,7 @@ local function waves(root: Frame, color: Color3): Effect
 	local bands = {}
 	for index = 1, 3 do
 		local band = Instance.new("Frame")
+		band.ZIndex = Z_FAR
 		band.AnchorPoint = Vector2.new(0.5, 0)
 		band.BorderSizePixel = 0
 		band.BackgroundColor3 = color
@@ -517,6 +526,7 @@ local function aurora(root: Frame, _color: Color3): Effect
 	local COUNT = 64
 	for i = 1, COUNT do
 		local ray = Instance.new("Frame")
+		ray.ZIndex = Z_FAR
 		ray.AnchorPoint = Vector2.new(0.5, 0)
 		ray.BorderSizePixel = 0
 		ray.BackgroundColor3 = Color3.new(1, 1, 1)
@@ -620,6 +630,7 @@ local function sweep(root: Frame, color: Color3): Effect
 	end
 	local function makeBeam(tint: Color3, peak: number): (Frame, UIGradient)
 		local beam = Instance.new("Frame")
+		beam.ZIndex = Z_FAR
 		beam.AnchorPoint = Vector2.new(0.5, 0.5)
 		beam.BorderSizePixel = 0
 		beam.BackgroundColor3 = tint
@@ -862,7 +873,7 @@ local function galaxy(root: Frame, color: Color3): Effect
 	scanFade.Parent = scan
 	local marker = frame(root, Vector2.new(6, 6), color, 0.1)
 	marker.Rotation = 45
-	marker.ZIndex = 2
+	marker.ZIndex = Z_NEAR
 	local markerHalo = frame(root, Vector2.new(18, 18), color, 0.85)
 	round(markerHalo)
 
@@ -993,7 +1004,7 @@ local function galaxy(root: Frame, color: Color3): Effect
 			for k = 1, 5 do
 				local d = frame(root, Vector2.new(6 - k, 6 - k), tint, 0.2)
 				d.Rotation = 45
-				d.ZIndex = 2
+				d.ZIndex = Z_NEAR
 				table.insert(tail, d)
 			end
 			table.insert(comets, { u = 0.06, a = random:NextInteger(0, 1) * math.pi, tail = tail, history = {} })
@@ -1018,14 +1029,14 @@ local function galaxy(root: Frame, color: Color3): Effect
 			for _, sign in { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
 				local across = frame(root, Vector2.new(9, 1), tint, 0.15)
 				local down = frame(root, Vector2.new(1, 9), tint, 0.15)
-				across.ZIndex, down.ZIndex = 3, 3
+				across.ZIndex, down.ZIndex = Z_TOP, Z_TOP
 				table.insert(parts, across)
 				table.insert(parts, down)
 				table.insert(corners, { sign[1], sign[2], across, down })
 			end
 			local diamond = frame(root, Vector2.new(14, 14), tint, 1)
 			diamond.Position = UDim2.fromOffset(x, y)
-			diamond.ZIndex = 3
+			diamond.ZIndex = Z_TOP
 			local stroke = Instance.new("UIStroke")
 			stroke.Color = tint
 			stroke.Transparency = 0.4
@@ -1233,7 +1244,7 @@ function Backdrop.click(position: Vector2, tint: Color3)
 	local y = position.Y - root.AbsolutePosition.Y
 	local ring = frame(root, Vector2.new(6, 6), tint, 1)
 	ring.Position = UDim2.fromOffset(x, y)
-	ring.ZIndex = 3
+	ring.ZIndex = Z_TOP
 	round(ring)
 	local stroke = Instance.new("UIStroke")
 	stroke.Color = tint

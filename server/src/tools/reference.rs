@@ -38,7 +38,7 @@ struct ApiArgs {
     contains: Option<String>,
     /// describe only: which member kinds to return. Defaults to all three; narrow it when you only need one and the class is large.
     include: Option<Vec<MemberKind>>,
-    /// describe only: include members inherited from Instance and Object. Off by default because they swamp the answer — ProximityPrompt has 2 methods of its own and 42 inherited, and the two you want are not the ones you already know. The inherited count is reported either way.
+    /// describe only: include members inherited from Instance and Object. Off by default because they swamp the answer; their count is reported either way.
     #[serde(default)]
     inherited: bool,
     /// Target Studio; omit for the active one.
@@ -48,7 +48,14 @@ struct ApiArgs {
 async fn api(ctx: Arc<Ctx>, a: ApiArgs) -> Result<ToolResult> {
     let studio = a.studio_id.as_deref();
     if a.op == ApiOp::Classes {
-        let r = call(&ctx, "api.classes", json!({ "contains": a.contains }), studio, None).await?;
+        let r = call(
+            &ctx,
+            "api.classes",
+            json!({ "contains": a.contains }),
+            studio,
+            None,
+        )
+        .await?;
         let matched = u64_of(&r, "matched");
         if matched == 0 {
             return Ok(text(format!(
@@ -65,9 +72,19 @@ async fn api(ctx: Arc<Ctx>, a: ApiArgs) -> Result<ToolResult> {
         return Ok(json(r.get("classes").unwrap_or(&json!([])), Some(&note)));
     }
     let Some(wanted) = a.class_name.filter(|c| !c.is_empty()) else {
-        return Ok(error_text("describe needs a `className`. Use `op: \"classes\"` to search for one."));
+        return Ok(error_text(
+            "describe needs a `className`. Use `op: \"classes\"` to search for one.",
+        ));
     };
-    match call(&ctx, "api.describe", json!({ "className": wanted, "include": a.include, "inherited": a.inherited }), studio, None).await {
+    match call(
+        &ctx,
+        "api.describe",
+        json!({ "className": wanted, "include": a.include, "inherited": a.inherited }),
+        studio,
+        None,
+    )
+    .await
+    {
         Ok(r) => Ok(json(&r, None)),
         Err(e) if e.code == "NO_SUCH_CLASS" => {
             let near = apidump::suggest_class(&wanted).await;
@@ -75,7 +92,9 @@ async fn api(ctx: Arc<Ctx>, a: ApiArgs) -> Result<ToolResult> {
             if near.contains(&wanted) {
                 return Err(ToolError::hint(
                     "CLASS_NOT_ENABLED",
-                    format!("\"{wanted}\" is in Roblox's API dump, but this Studio does not expose it."),
+                    format!(
+                        "\"{wanted}\" is in Roblox's API dump, but this Studio does not expose it."
+                    ),
                     "It is probably behind a Studio beta or early-access program that is not enabled here (File > Beta Features), or this Studio is older than the dump.",
                 ));
             }
@@ -83,7 +102,10 @@ async fn api(ctx: Arc<Ctx>, a: ApiArgs) -> Result<ToolResult> {
                 return Err(ToolError::hint(
                     e.code,
                     format!("The engine has no class called \"{wanted}\"."),
-                    format!("Did you mean: {}? Class names are case-sensitive.", near.join(", ")),
+                    format!(
+                        "Did you mean: {}? Class names are case-sensitive.",
+                        near.join(", ")
+                    ),
                 ));
             }
             Err(e)
@@ -162,7 +184,7 @@ struct AudioArgs {
     /// wire only: the source's output pin. Defaults to "Output", which is right for everything but a channel splitter.
     #[serde(skip_serializing_if = "Option::is_none")]
     from_pin: Option<String>,
-    /// wire only: the target's input pin. Defaults to "Input". A wrong pin name is accepted by the engine and produces silence, so the name is checked against the instance before the wire is made.
+    /// wire only: the target's input pin, checked against the instance. Defaults to "Input".
     #[serde(skip_serializing_if = "Option::is_none")]
     to_pin: Option<String>,
     /// inspect only: where to look. Omit to walk the whole place, which is the right call when tracking down silence of unknown origin.
@@ -177,13 +199,24 @@ async fn audio(ctx: Arc<Ctx>, a: AudioArgs) -> Result<ToolResult> {
     let studio = a.studio_id.clone();
     if a.op == AudioOp::Speech {
         let Some(lines) = &a.lines else {
-            return Ok(error_text("speech needs `lines`, e.g. [{ text: \"Welcome to the obby!\" }]."));
+            return Ok(error_text(
+                "speech needs `lines`, e.g. [{ text: \"Welcome to the obby!\" }].",
+            ));
         };
         // Each line is a generation plus an upload, a few seconds apiece.
-        let r = call(&ctx, "audio.speech", json!({ "lines": lines }), studio.as_deref(), Some(30_000.0 + lines.len() as f64 * 20_000.0)).await?;
+        let r = call(
+            &ctx,
+            "audio.speech",
+            json!({ "lines": lines }),
+            studio.as_deref(),
+            Some(30_000.0 + lines.len() as f64 * 20_000.0),
+        )
+        .await?;
         return Ok(json(
             &r,
-            Some("Play one with `audio op=\"graph\" asset=...`. The assets are named TTS_Asset_<id> on your account; Roblox does not take a name yet."),
+            Some(
+                "Play one with `audio op=\"graph\" asset=...`. The assets are named TTS_Asset_<id> on your account; Roblox does not take a name yet.",
+            ),
         ));
     }
     let op = match a.op {
@@ -209,43 +242,12 @@ pub fn tools() -> Vec<Tool> {
     vec![
         define(
             spec("api", "What a class can do").read_only(),
-            "Lists the properties, methods and events of any Roblox class, read from the engine that is running.\n\n\
-             Use it before writing Luau against a class you are not certain of. Guessing a method name costs a runtime \
-             error and a round trip; this costs one call and is never out of date, because the answer comes from the \
-             running binary rather than from a published dump or from training data. That matters most for exactly the \
-             classes worth checking — new ones, and ones that changed recently.\n\n\
-             Members come back as signatures rather than bare names — `AddAccessory(accessory: Instance)`, \
-             `HoldDuration: number` — because a name tells you something exists and a signature tells you how to call \
-             it, which is the actual question.\n\n\
-             `describe` takes a class name and gives the members it declares itself, counting the inherited ones \
-             separately. `classes` searches class names, which is how to find one whose exact spelling you do not have.\n\n\
-             Deprecated members are never listed, only counted — `Instance` has eight, including `clone`, `remove` and \
-             `getChildren`. They still run, so picking one from a list gives you working code and a deprecation warning \
-             in the user's output. Members no script may use at all are counted with them.\n\n\
-             This is not the same as `inspect`. `inspect` reads the values on an instance that exists; this reads the \
-             shape of a class whether or not anything in the place is one — which is what you need when deciding what \
-             to create in the first place.",
+            include_str!("descriptions/api.md"),
             api,
         ),
         define(
             spec("audio", "Wire up Roblox's audio graph"),
-            "Builds and inspects the modern audio API — AudioPlayer, emitters, effects and the Wires between them.\n\n\
-             Roblox's modern audio is a signal graph, not one instance with a Play method. An `AudioPlayer` holds the \
-             asset, an `AudioEmitter` puts the sound in the world or an `AudioDeviceOutput` sends it to the player's \
-             speakers, effects sit in between, and NOTHING is connected until a `Wire` joins two named pins. A place can \
-             hold a perfectly configured AudioPlayer with the right asset and the right volume and be completely silent, \
-             with no error anywhere, because the wire was never made. That is what this tool is for: `create` can make \
-             each instance, but the pin names, the direction and the choice of sink are where it actually goes wrong.\n\n\
-             `graph` is the one to reach for: it builds a whole working chain in one undoable step. `kind=\"world\"` \
-             gives a sound that comes from a part; `kind=\"ui\"` gives one with no position, for menus and music. Add \
-             `effects` to splice reverb, EQ or a fader into the chain.\n\n\
-             `speech` generates voice lines from text as real audio assets (Studio beta: Text-to-Speech asset \
-             creation). Feed the returned asset to `graph` to play it.\n\n\
-             `wire` joins two instances you already have. `inspect` reads an existing graph back and reports every \
-             connection — including the ones that report Connected = false, which the Explorer does not show and which \
-             are the usual reason for silence.\n\n\
-             The old `Sound` instance still works and is still shorter for a plain one-off noise; use `create` for that. \
-             Come here when the case needs effects, per-listener mixing, or one emitter fed by several sources.",
+            include_str!("descriptions/audio.md"),
             audio,
         ),
     ]

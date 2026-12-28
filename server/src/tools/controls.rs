@@ -80,7 +80,7 @@ struct InputArgs {
     steps: Vec<Step>,
     /// Which player, by name. Omit for the only one; needed in a multiplayer test.
     player: Option<String>,
-    /// Draw a pointer on screen that travels to each target before the click, with a ripple where it lands. On by default: synthetic input is otherwise invisible, so the user watching sees effects with no cause, and a click that misses looks identical to one that hit. Turn it off only when recording something where the pointer would be in the way.
+    /// Show a pointer travelling to each target, with a ripple where it lands, so the user can follow. On by default; turn off only when it would spoil a recording.
     #[serde(default = "super::d::t")]
     cursor: bool,
     /// The PLAYTEST session's id — not the editor's. See list_studios.
@@ -128,7 +128,11 @@ fn landing_note(landed: &Value) -> String {
 
 async fn input(ctx: Arc<Ctx>, a: InputArgs) -> Result<ToolResult> {
     // Mirrors the plugin's budget (20s + holds + waits + 0.5s a step) with room for the round trip.
-    let budget: f64 = 35.0 + a.steps.iter().map(|s| s.hold.unwrap_or(0.0) + s.after.unwrap_or(0.0) + 0.5).sum::<f64>();
+    let budget: f64 = 35.0
+        + a.steps
+            .iter()
+            .map(|s| s.hold.unwrap_or(0.0) + s.after.unwrap_or(0.0) + 0.5)
+            .sum::<f64>();
     let timeout = normalize_timeout_ms(budget * 1000.0, 0)? as f64;
     let r = call(
         &ctx,
@@ -143,23 +147,38 @@ async fn input(ctx: Arc<Ctx>, a: InputArgs) -> Result<ToolResult> {
         parts.push(format!(
             "NOTE: {} is being emulated{}. `device op=\"stop\"` returns the viewport to normal.",
             str_of(e, "id").unwrap_or(""),
-            str_of(e, "resolution").map(|res| format!(" at {res}")).unwrap_or_default()
+            str_of(e, "resolution")
+                .map(|res| format!(" at {res}"))
+                .unwrap_or_default()
         ));
     }
     if let Some(landed) = r.get("landed").filter(|l| l.is_object()) {
         parts.push(landing_note(landed));
-    } else if arr_of(&r, "performed").iter().any(|k| k.as_str() == Some("click")) {
+    } else if arr_of(&r, "performed")
+        .iter()
+        .any(|k| k.as_str() == Some("click"))
+    {
         parts.push(
             "WARNING: a click was sent but the client read no pointer event for it, so it did not register at all. \
              Check that a playtest is actually in focus and that nothing is covering the target."
                 .into(),
         );
     } else {
-        parts.push("Read the result with `character op=\"state\"`, `console`, or `screenshot`.".into());
+        parts.push(
+            "Read the result with `character op=\"state\"`, `console`, or `screenshot`.".into(),
+        );
     }
     // A step that ran and changed nothing goes first, where it cannot be skimmed past.
-    let warnings: Vec<String> = arr_of(&r, "notes").iter().filter_map(Value::as_str).map(|l| format!("WARNING: {l}")).collect();
-    let note = warnings.into_iter().chain(parts).collect::<Vec<_>>().join(" ");
+    let warnings: Vec<String> = arr_of(&r, "notes")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|l| format!("WARNING: {l}"))
+        .collect();
+    let note = warnings
+        .into_iter()
+        .chain(parts)
+        .collect::<Vec<_>>()
+        .join(" ");
     Ok(json(&r, Some(&note)))
 }
 
@@ -232,10 +251,10 @@ struct DeviceArgs {
     /// network only: how much the delay varies, in milliseconds. Jitter breaks things steady latency does not — it is what makes replicated motion stutter rather than simply lag.
     #[schemars(range(min = 0, max = 1000))]
     jitter: Option<f64>,
-    /// network only: percentage of packets thrown away, up to 0.5 — Roblox caps it there so the simulation does not fight congestion control. Latency makes a game feel slow; loss makes unreliable remotes arrive out of order or not at all.
+    /// network only: fraction of packets lost, up to 0.5 (Roblox's cap). Unreliable remotes arrive out of order or not at all.
     #[schemars(range(min = 0, max = 0.5))]
     loss: Option<f64>,
-    /// network only: pretend the machine has this many MB of memory. A cheap phone is a small screen AND little memory; this is the half that makes textures unload. 0 removes the cap, restoring the real amount.
+    /// network only: pretend the machine has this many MB of memory, so textures unload as on a cheap phone. 0 removes the cap.
     #[schemars(range(min = 0, max = 65536))]
     memory: Option<u32>,
     /// network only: which way to degrade. 'in' is the player with a bad connection, 'out' is everyone else seeing that player late. Defaults to both.
@@ -251,7 +270,11 @@ async fn device(ctx: Arc<Ctx>, a: DeviceArgs) -> Result<ToolResult> {
             // One GetDeviceInfoAsync per device, and there are around forty.
             let r = call(&ctx, "device.list", json!({}), studio, Some(45_000.0)).await?;
             let form = a.form.map(|f| serde_json::to_value(f).unwrap_or_default());
-            let rows: Vec<Value> = arr_of(&r, "devices").iter().filter(|d| form.as_ref().is_none_or(|f| d.get("form") == Some(f))).cloned().collect();
+            let rows: Vec<Value> = arr_of(&r, "devices")
+                .iter()
+                .filter(|d| form.as_ref().is_none_or(|f| d.get("form") == Some(f)))
+                .cloned()
+                .collect();
             let count = super::disp(r.get("count"));
             if rows.is_empty() {
                 return Ok(text(format!(
@@ -259,16 +282,26 @@ async fn device(ctx: Arc<Ctx>, a: DeviceArgs) -> Result<ToolResult> {
                     form.as_ref().and_then(Value::as_str).unwrap_or("")
                 )));
             }
-            let current = r.pointer("/current/device").cloned().unwrap_or(json!("default"));
+            let current = r
+                .pointer("/current/device")
+                .cloned()
+                .unwrap_or(json!("default"));
             Ok(table(
                 &["id", "name", "form", "resolution"],
                 &rows,
-                PageMeta { more: Some(format!("{} of {count} devices; currently {}", rows.len(), to_flat(&current))), ..Default::default() },
+                PageMeta {
+                    more: Some(format!(
+                        "{} of {count} devices; currently {}",
+                        rows.len(),
+                        to_flat(&current)
+                    )),
+                    ..Default::default()
+                },
             ))
         }
-        DeviceOp::Set if a.device.as_deref().is_none_or(str::is_empty) => {
-            Ok(error_text("set needs a `device` id. Call `device op=\"list\"` to see them."))
-        }
+        DeviceOp::Set if a.device.as_deref().is_none_or(str::is_empty) => Ok(error_text(
+            "set needs a `device` id. Call `device op=\"list\"` to see them.",
+        )),
         DeviceOp::Network => {
             let shaped = call(
                 &ctx,
@@ -296,7 +329,14 @@ async fn device(ctx: Arc<Ctx>, a: DeviceArgs) -> Result<ToolResult> {
                 DeviceOp::Stop => "device.stop",
                 _ => "device.state",
             };
-            let r = call(&ctx, command, json!({ "device": a.device, "orientation": a.orientation }), studio, Some(30_000.0)).await?;
+            let r = call(
+                &ctx,
+                command,
+                json!({ "device": a.device, "orientation": a.orientation }),
+                studio,
+                Some(30_000.0),
+            )
+            .await?;
             Ok(json(
                 &r,
                 (op == DeviceOp::Set).then_some(
@@ -311,60 +351,12 @@ pub fn tools() -> Vec<Tool> {
     vec![
         define(
             spec("input", "Send keyboard and mouse input").destructive(false),
-            "Sends real keyboard and mouse input to a running playtest — the same events a person pressing the keys \
-             would produce.\n\n\
-             This is how to test what `character` cannot reach. `character` drives the Humanoid directly, which answers \
-             'can it get to the door'; this answers 'does pressing E open it', 'does the sprint key work' — anything \
-             bound to input rather than to movement. Use `character` for going places and this for controls.\n\n\
-             Roblox reserves some keys for its own menus and refuses to send them — Escape, Tab, F9, and others \
-             depending on the place (One is the backpack hotbar). A refused key comes back as a WARNING naming it; the \
-             other steps still run.\n\n\
-             Steps run in order, so a sequence is one call: tap E, wait, click at a point, type a name. `hold` is how \
-             long a key or button stays down, `after` is how long to wait before the next step — a jump held for a \
-             second is a different test from a tapped one.\n\n\
-             REQUIRES A RUNNING PLAYTEST, and must be addressed to the playtest's studioId from `list_studios`, not the \
-             editor's.\n\n\
-             A pointer is drawn on screen and travels to each target before the click, so the user can see what you are \
-             aiming at. Turn it off with `cursor: false`.\n\n\
-             How it works, because it explains the one thing that will surprise you: input belongs to the data model \
-             that creates it, and the character is driven by the CLIENT. Sending from the playtest's server succeeds and \
-             moves nothing. So this parents a short script into the player's PlayerGui, which runs on their client, and \
-             that reports back when the input has actually been delivered. Nothing is reported as sent until the client \
-             confirms it. If confirmation never arrives you get an error, not a success — check where things really are \
-             with `character op=\"state\"`.\n\n\
-             Mouse coordinates are viewport pixels from the top-left, so pair this with `screenshot` to see what is \
-             where before clicking it, and send what you read off the picture unchanged. The reply's `landed` shows the \
-             same click in the game's own coordinates, which sit a topbar lower — that difference is two ways of \
-             describing one point, not an error to correct for. Under an emulated device it is a real distortion \
-             instead, and the reply says so; there, re-read it after each click rather than reusing an earlier one.\n\n\
-             Take the screenshot immediately before clicking. The reply is measured against the viewport as it is NOW, \
-             and a Studio window that changed size since the picture was taken moves everything in it — measured, a \
-             window that went from 435 to 952 pixels wide between a screenshot and a click, where the click reported \
-             success and hit nothing.\n\n\
-             A `text` step types into the FOCUSED TextBox. Click the box in the same call, one step before the text, and \
-             the focus is taken for you; with no box to type into the step is reported as having done nothing rather \
-             than as delivered.",
+            include_str!("descriptions/input.md"),
             input,
         ),
         define(
             spec("device", "Emulate a phone, tablet or console").destructive(false),
-            "Resizes the Studio viewport to a real device, so you can see what a player on that device sees.\n\n\
-             Most Roblox players are on a phone and most UI is built on a desktop monitor, which is where interfaces \
-             break: a button under the notch, a menu off the bottom of a 393-pixel-tall screen, text sized for a display \
-             three times larger. None of that is visible in the data model — every one of those instances has perfectly \
-             correct properties — so this is the only way to find it short of owning the hardware.\n\n\
-             The workflow is: `set` a device, `screenshot`, look. Pair it with `playtest` to check a running game's HUD \
-             rather than the editor.\n\n\
-             `list` gives the ids, each with its real name, form factor and resolution — ids look like \"iphone_16\", \
-             \"ipad_a16\", \"samsung_galaxy_s25_ultra\", \"xbox\", \"meta_quest_3\".\n\n\
-             `network` degrades the connection on purpose — latency, jitter and packet loss — which is the other half of \
-             what a phone player actually gets. A menu that works at 0ms is not evidence that it works at 300: the \
-             spinner that never stops, the button that fires twice, the HUD that arrives after the round started are all \
-             invisible on a local connection. Use a `preset` (`wifi`, `4g`, `3g`, `poor`, `clear`) or set the numbers \
-             yourself, then `playtest` and watch.\n\n\
-             `stop` returns Studio to the normal editor viewport AND clears the network shaping. Do that when you are \
-             finished: a left-over emulated device makes every later screenshot the wrong shape, a left-over 400ms delay \
-             makes the whole place feel broken, and nothing on screen says why in either case.",
+            include_str!("descriptions/device.md"),
             device,
         ),
     ]

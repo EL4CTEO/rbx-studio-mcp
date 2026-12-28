@@ -2,6 +2,28 @@
 
 What changed in each release, written for people using the server rather than for people reading the diff.
 
+## 1.5.0
+
+### Added
+
+- luau-lsp 1.71.0 ships inside the npm package, with Roblox's types: `sync` checks scripts out of the box, offline too. `RBX_STUDIO_MCP_LUAU_LSP` still picks another build. `--doctor` shows which one runs.
+- `assets op="publish"` without `file` saves the place open in Studio to Roblox; `confirm: true` makes it live and `restart` moves servers onto it. It needs the same `allow edit` permission as publishing a file.
+
+### Fixed
+
+- The plugin could not connect in current Studio, which refuses requests to `127.0.0.1`. It now uses `localhost`: reinstall it with `--install-plugin`.
+- Two scripts named `A` beside one named `A~2` were written to the same file by `sync`. Such a name is now stored as `A%7E2`.
+- Typos on assignments (`part.Colour = …`) and on string methods were dropped with luau-lsp 1.71, which words them differently.
+- One invalid character on stdin ended the server.
+- Console panel: background dots no longer cover the text, long errors are shown in full, repeated connection attempts fold into one row, and "Live stream" only shows while connected.
+- The agent count in the panel counted a server nobody was using, and one agent per Codex chat. It now counts programs.
+- The text-to-speech hint named a Studio beta that no longer exists.
+
+### Changed
+
+- The tool list costs far fewer tokens: descriptions were rewritten to less than half the length, with the same rules.
+- Rust 1.101 and current dependencies.
+
 ## 1.4.0
 
 - Corona is the new default console theme: an ivory eclipse chart with solar arcs that respond to tool calls. Select it with `theme corona`.

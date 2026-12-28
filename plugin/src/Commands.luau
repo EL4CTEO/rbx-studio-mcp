@@ -156,10 +156,10 @@ define({
 			Console.log(
 				"dim",
 				"   anything else",
-				"sent to a coding agent -- run `agent` to see which"
+				"sent to a coding agent \u{2014} run \u{201C}agent\u{201D} to see which"
 			)
 		else
-			Console.log("dim", "   anything else", "ignored -- `chat on` sends it to a coding agent")
+			Console.log("dim", "   anything else", "ignored \u{2014} \u{201C}chat on\u{201D} sends it to a coding agent")
 		end
 	end,
 })
@@ -319,8 +319,8 @@ define({
 			Console.log(
 				"dim",
 				if current.playPanel()
-					then string.format("playpanel on, %s -- the panel opens with Play", current.playDock())
-					else "playpanel off -- the panel stays hidden during playtests"
+					then string.format("playpanel on, %s \u{2014} the panel opens with Play", current.playDock())
+					else "playpanel off \u{2014} the panel stays hidden during playtests"
 			)
 			return
 		end
@@ -362,8 +362,8 @@ define({
 			Console.log(
 				"dim",
 				if current.autoOpen()
-					then "autoopen on -- the panel opens with the place"
-					else "autoopen off -- the panel opens only from the toolbar button"
+					then "autoopen on \u{2014} the panel opens with the place"
+					else "autoopen off \u{2014} the panel opens only from the toolbar button"
 			)
 			return
 		end
@@ -432,8 +432,8 @@ define({
 			Console.log(
 				"dim",
 				if current.chat()
-					then "chat on -- a sentence is sent to a coding agent"
-					else "chat off -- a sentence is ignored; `chat on` to let an agent answer"
+					then "chat on \u{2014} a sentence is sent to a coding agent"
+					else "chat off \u{2014} a sentence is ignored; \u{201C}chat on\u{201D} to let an agent answer"
 			)
 			return
 		end
@@ -557,7 +557,7 @@ define({
 			Console.log(
 				"ok",
 				"log written to ServerStorage",
-				"selected -- open it from Explorer and copy"
+				"selected \u{2014} open it from Explorer and copy"
 			)
 		end
 	end,
@@ -582,7 +582,7 @@ define({
 		local current = hooks
 		if current then
 			current.savePort(value :: number)
-			Console.log("ok", string.format("port %d -- reconnecting", value))
+			Console.log("ok", string.format("port %d \u{2014} reconnecting", value))
 			current.reconnect()
 		end
 	end,
@@ -773,7 +773,7 @@ local function runLine(line: string)
 		if #words == 1 then
 			local guess = nearest(head)
 			if guess ~= nil then
-				Console.log("dim", string.format("no command %q -- did you mean %s?", head, guess))
+				Console.log("dim", string.format("no command %q \u{2014} did you mean %s?", head, guess))
 				return
 			end
 		end
@@ -781,7 +781,7 @@ local function runLine(line: string)
 		if current == nil or not current.chat() then
 			Console.log(
 				"dim",
-				"not a command, and chat is off -- nothing was sent",
+				"not a command, and chat is off \u{2014} nothing was sent",
 				"run `chat on` to let a coding agent answer sentences, or `help` for commands"
 			)
 			return

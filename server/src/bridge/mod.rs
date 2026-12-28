@@ -75,7 +75,8 @@ pub async fn probe_owner(port: u16) -> Option<OwnerIdentity> {
         return None;
     }
     let body: OwnerIdentity = response.json().await.ok()?;
-    (body.server == "roblox-studio-mcp" && body.protocol_version == PROTOCOL_VERSION).then_some(body)
+    (body.server == "roblox-studio-mcp" && body.protocol_version == PROTOCOL_VERSION)
+        .then_some(body)
 }
 
 enum Mode {
@@ -112,7 +113,12 @@ impl StudioBridge {
             )
             .into());
         };
-        let this = Arc::new(Self::new(Mode::Remote { owner_pid: owner.pid }, port));
+        let this = Arc::new(Self::new(
+            Mode::Remote {
+                owner_pid: owner.pid,
+            },
+            port,
+        ));
         this.start_keepalive();
         this.start_watch();
         Ok(this)
@@ -196,7 +202,10 @@ impl StudioBridge {
 
     /// Takes the port if it is going spare. The bind attempt is the test.
     async fn promote(self: &Arc<Self>) {
-        if self.stopped.load(Ordering::Relaxed) || self.is_owner() || self.claiming.swap(true, Ordering::AcqRel) {
+        if self.stopped.load(Ordering::Relaxed)
+            || self.is_owner()
+            || self.claiming.swap(true, Ordering::AcqRel)
+        {
             return;
         }
         if let Ok(Some(claimed)) = server::claim_port(self.port, None).await {
@@ -208,7 +217,9 @@ impl StudioBridge {
                 *self.mode.write() = Mode::Local(claimed.bridge.clone());
                 *self.server.lock() = Some(claimed);
                 self.note_self();
-                eprintln!("roblox-studio-mcp: the instance holding the bridge port exited; this one took it over.");
+                eprintln!(
+                    "roblox-studio-mcp: the instance holding the bridge port exited; this one took it over."
+                );
             }
         }
         self.claiming.store(false, Ordering::Release);
@@ -220,7 +231,10 @@ impl StudioBridge {
         match self.local() {
             Some(bridge) => {
                 if let Some(id) = bridge.active_id(&self.client_id) {
-                    bridge.notify(&id, &json!({ "event": "refused", "title": title, "code": code }));
+                    bridge.notify(
+                        &id,
+                        &json!({ "event": "refused", "title": title, "code": code }),
+                    );
                 }
             }
             // A peer hands it to the owner, which holds the Studio connection.
@@ -262,24 +276,35 @@ impl StudioBridge {
         }
     }
 
-    pub async fn call(self: &Arc<Self>, op: &str, params: Value, studio_id: Option<&str>, timeout_ms: Option<f64>) -> Result<Value> {
+    pub async fn call(
+        self: &Arc<Self>,
+        op: &str,
+        params: Value,
+        studio_id: Option<&str>,
+        timeout_ms: Option<f64>,
+    ) -> Result<Value> {
         crate::tool::mark_sent();
         if let Some(bridge) = self.local() {
             bridge.note_client(&self.client_id, ClientAbout::default());
-            return bridge.call(op, params, &self.client_id, studio_id, timeout_ms).await;
+            return bridge
+                .call(op, params, &self.client_id, studio_id, timeout_ms)
+                .await;
         }
-        let timeout = errors::normalize_timeout_ms(timeout_ms.unwrap_or(rpc::DEFAULT_TIMEOUT_MS as f64), 0)?;
-        let body = json!({ "op": op, "params": params, "studioId": studio_id, "timeoutMs": timeout });
+        let timeout =
+            errors::normalize_timeout_ms(timeout_ms.unwrap_or(rpc::DEFAULT_TIMEOUT_MS as f64), 0)?;
+        let body =
+            json!({ "op": op, "params": params, "studioId": studio_id, "timeoutMs": timeout });
         self.failing(self.post("/call", body, timeout).await)
     }
 
     /// A call that found the owner gone starts the handover itself.
     fn failing<T>(self: &Arc<Self>, outcome: Result<T>) -> Result<T> {
         if let Err(e) = &outcome
-            && e.code == "OWNER_GONE" {
-                let this = self.clone();
-                tokio::spawn(async move { this.promote().await });
-            }
+            && e.code == "OWNER_GONE"
+        {
+            let this = self.clone();
+            tokio::spawn(async move { this.promote().await });
+        }
         outcome
     }
 
@@ -315,16 +340,27 @@ impl StudioBridge {
         if let Some(bridge) = self.local() {
             return bridge.set_active(&self.client_id, studio_id);
         }
-        self.post("/active", json!({ "studioId": studio_id }), 5_000).await.map(|_| ())
+        self.post("/active", json!({ "studioId": studio_id }), 5_000)
+            .await
+            .map(|_| ())
     }
 
-    pub async fn note_place_name(self: &Arc<Self>, studio_id: &str, place_name: &str, context: Option<&str>) {
+    pub async fn note_place_name(
+        self: &Arc<Self>,
+        studio_id: &str,
+        place_name: &str,
+        context: Option<&str>,
+    ) {
         if let Some(bridge) = self.local() {
             bridge.note_place_name(studio_id, place_name, context);
             return;
         }
         let _ = self
-            .post_raw("/place-name", json!({ "studioId": studio_id, "placeName": place_name, "context": context }), 5_000)
+            .post_raw(
+                "/place-name",
+                json!({ "studioId": studio_id, "placeName": place_name, "context": context }),
+                5_000,
+            )
             .await;
     }
 
@@ -373,7 +409,10 @@ impl StudioBridge {
             .send()
             .await
             .map_err(|e| self.unreachable(e))?;
-        response.json::<Value>().await.map_err(|e| self.unreachable(e))
+        response
+            .json::<Value>()
+            .await
+            .map_err(|e| self.unreachable(e))
     }
 
     async fn post(&self, path: &str, body: Value, timeout_ms: u64) -> Result<Value> {
@@ -391,7 +430,11 @@ fn peer_error(error: Option<&Value>) -> ToolError {
         Some(Value::String(s)) => ToolError::new("PEER_ERROR", s.clone()),
         Some(Value::Object(map)) => match map.get("message").and_then(Value::as_str) {
             Some(message) => ToolError {
-                code: map.get("code").and_then(Value::as_str).unwrap_or("PEER_ERROR").to_string(),
+                code: map
+                    .get("code")
+                    .and_then(Value::as_str)
+                    .unwrap_or("PEER_ERROR")
+                    .to_string(),
                 message: message.to_string(),
                 hint: map.get("hint").and_then(Value::as_str).map(str::to_string),
             },
@@ -412,8 +455,14 @@ pub mod anyhow_like {
 /// still the same test, so only editor sessions decide whether places differ.
 pub fn one_editor<'a>(sessions: impl Iterator<Item = &'a crate::protocol::StudioIdentity>) -> bool {
     let all: Vec<&crate::protocol::StudioIdentity> = sessions.collect();
-    let is_edit = |s: &&crate::protocol::StudioIdentity| s.context.as_deref().is_none_or(|c| c == "edit");
-    let editors: std::collections::BTreeSet<i64> = all.iter().copied().filter(is_edit).map(|s| s.place_id).collect();
+    let is_edit =
+        |s: &&crate::protocol::StudioIdentity| s.context.as_deref().is_none_or(|c| c == "edit");
+    let editors: std::collections::BTreeSet<i64> = all
+        .iter()
+        .copied()
+        .filter(is_edit)
+        .map(|s| s.place_id)
+        .collect();
     match editors.len() {
         0 => all.windows(2).all(|w| w[0].place_id == w[1].place_id),
         1 => true,

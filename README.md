@@ -71,7 +71,7 @@ opencode (`opencode.json`):
 DeepSeek Harness: see [`config/dsh.cordis.yml`](config/dsh.cordis.yml). Needs `DEEPSEEK_API_KEY`.
 </details>
 
-**3.** Open Studio, accept the `127.0.0.1` prompt, then check with `studio_status`.
+**3.** Open Studio, accept the `localhost` prompt, then check with `studio_status`.
 
 Problems? `npx -y @el4cteo/rbx-studio-mcp doctor` says what's broken and how to fix it. Port **44755** (`--port` to change; match it in the plugin).
 
@@ -131,7 +131,7 @@ sync op="watch"     # both ways, live, until op="stop"
 - Renames and moves follow the script; deletes are one Ctrl+Z (Studio-side deletes go to `.rbx-sync/trash`).
 - Conflicts are never overwritten: Studio's copy waits in `.rbx-sync/conflicts/`, or pass `prefer: "studio"|"disk"`.
 - `export` / `build` turn an instance tree (e.g. UI) into a `.build.json` file and back.
-- Pushes are checked with [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp/releases) if on `PATH`: syntax errors are held back, type errors reported. `op="check"` checks only.
+- Pushes are checked with [luau-lsp](https://github.com/JohnnyMorganz/luau-lsp), included in the npm package: syntax errors are held back, type errors reported. `op="check"` checks only.
 
 A literal import such as `require("@Shared/Inventory")` is checked against the nearest ancestor defining that alias in its `.config` ModuleScript. If the destination is missing from the mirror, `sync op="check"` reports the requiring file and line, config file and resolved instance path. The alias check reads literal configuration tables without executing them.
 
@@ -146,7 +146,7 @@ Optional. These calls reach Roblox itself and need an API key:
 | `datastore target="live" kind="memory" op="list" store="Matchmaking"` | one page of live hash map keys and values; pass the returned cursor to continue, even after an empty page. Use `op="get" key="…"` for one item. Requires `memory-store.hash-map:read` and the panel’s data permission |
 | `execute_luau target="live"` | run a script on the published place |
 | `universe` | restart servers, message them, ban players, read logs and analytics, sell products and passes, schedule events |
-| also | `assets op="grant"`, `op="publish"`, `script_read`/`script_edit target="live"` |
+| also | `assets op="grant"`, `op="publish"` (the open place, or a file), `script_read`/`script_edit target="live"` |
 
 Make a key at [Creator Dashboard → Credentials](https://create.roblox.com/dashboard/credentials), then in the Studio panel:
 

@@ -100,7 +100,7 @@ local function publishedPlaceName(): string?
 	resolvedAt = os.clock()
 
 	local ok, info = pcall(function()
-		return MarketplaceService:GetProductInfo(placeId, Enum.InfoType.Asset)
+		return MarketplaceService:GetProductInfoAsync(placeId, Enum.InfoType.Asset)
 	end)
 	local name = if ok and typeof(info) == "table" then (info :: any).Name else nil
 	resolvedName = if typeof(name) == "string" and name ~= "" then name else nil
@@ -133,6 +133,7 @@ function Session.status(): { [string]: any }
 		-- name stays explicable next to a place called something else entirely.
 		dataModelName = if published and published ~= game.Name then game.Name else nil,
 		placeId = game.PlaceId,
+		universeId = game.GameId,
 		context = Context.of(),
 		-- RunService:IsRunning() is true for both Play and Run; IsEdit()
 		-- distinguishes the authoring session from a live one.

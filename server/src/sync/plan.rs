@@ -3,7 +3,7 @@
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::LazyLock;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -79,7 +79,15 @@ pub struct Manifest {
 
 impl Default for Manifest {
     fn default() -> Self {
-        Self { version: 1, place_id: None, place_name: None, roots: None, files: BTreeMap::new(), builds: BTreeMap::new(), conflicts: BTreeMap::new() }
+        Self {
+            version: 1,
+            place_id: None,
+            place_name: None,
+            roots: None,
+            files: BTreeMap::new(),
+            builds: BTreeMap::new(),
+            conflicts: BTreeMap::new(),
+        }
     }
 }
 
@@ -99,8 +107,10 @@ pub struct FileClass {
     pub init: bool,
 }
 
-static FILE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(.*?)(\.server|\.client)?\.luau?$").unwrap());
-static RESERVED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$").unwrap());
+static FILE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(.*?)(\.server|\.client)?\.luau?$").unwrap());
+static RESERVED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$").unwrap());
 static SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"~\d+$").unwrap());
 
 /// What a file name says about the script in it; `.lua` is read, never written.
@@ -113,7 +123,11 @@ pub fn class_from_file(name: &str) -> Option<FileClass> {
         _ => "ModuleScript",
     };
     let init = stem.eq_ignore_ascii_case("init");
-    Some(FileClass { stem, class_name, init })
+    Some(FileClass {
+        stem,
+        class_name,
+        init,
+    })
 }
 
 fn escape(c: char) -> String {
@@ -141,6 +155,11 @@ pub fn encode_name(name: &str, script: bool) -> String {
         out.pop();
         out.push_str(&escape(last));
     }
+    // `~2` is how `layout` tells same-named siblings apart, so a name that really
+    // ends that way is escaped: otherwise it lands on its sibling's file.
+    if let Some(m) = SUFFIX.find(&out) {
+        out.replace_range(m.start()..m.start() + 1, "%7E");
+    }
     if RESERVED.is_match(&out) || (script && out.eq_ignore_ascii_case("init")) {
         let first = out.chars().next().unwrap();
         out = format!("{}{}", escape(first), &out[first.len_utf8()..]);
@@ -160,11 +179,12 @@ pub fn decode_name(encoded: &str) -> String {
         // multi-byte character inside the two bytes after the percent sign.
         if bytes[i] == b'%'
             && let Some(hex) = encoded.get(i + 1..i + 3)
-            && let Ok(v) = u8::from_str_radix(hex, 16) {
-                out.push(v as char);
-                i += 3;
-                continue;
-            }
+            && let Ok(v) = u8::from_str_radix(hex, 16)
+        {
+            out.push(v as char);
+            i += 3;
+            continue;
+        }
         let c = encoded[i..].chars().next().unwrap();
         out.push(c);
         i += c.len_utf8();
@@ -222,13 +242,29 @@ pub fn layout(scan: &ScanResult) -> Layout {
                 let is_script = script_nodes.contains_key(&index);
                 let has_kids = children.get(&index).is_some_and(|c| !c.is_empty());
                 let as_dir = !is_script || has_kids;
-                Kid { index, node, as_dir, base: encode_name(&node.name, !as_dir), ext: if as_dir { "" } else { extension_of(&node.class_name) } }
+                Kid {
+                    index,
+                    node,
+                    as_dir,
+                    base: encode_name(&node.name, !as_dir),
+                    ext: if as_dir {
+                        ""
+                    } else {
+                        extension_of(&node.class_name)
+                    },
+                }
             })
             .collect();
         let mut order: Vec<String> = Vec::new();
         let mut groups: HashMap<String, Vec<&Kid>> = HashMap::new();
         for kid in &kids {
-            let key = format!("{}:{}{}", if kid.as_dir { "d" } else { "f" }, kid.base, kid.ext).to_lowercase();
+            let key = format!(
+                "{}:{}{}",
+                if kid.as_dir { "d" } else { "f" },
+                kid.base,
+                kid.ext
+            )
+            .to_lowercase();
             if !groups.contains_key(&key) {
                 order.push(key.clone());
             }
@@ -238,8 +274,16 @@ pub fn layout(scan: &ScanResult) -> Layout {
             let mut group = groups.remove(&key).unwrap();
             group.sort_by(|a, b| a.node.path.cmp(&b.node.path));
             for (position, kid) in group.into_iter().enumerate() {
-                let stem = if position == 0 { kid.base.clone() } else { format!("{}~{}", kid.base, position + 1) };
-                let entry = if parent_dir.is_empty() { format!("{stem}{}", kid.ext) } else { format!("{parent_dir}/{stem}{}", kid.ext) };
+                let stem = if position == 0 {
+                    kid.base.clone()
+                } else {
+                    format!("{}~{}", kid.base, position + 1)
+                };
+                let entry = if parent_dir.is_empty() {
+                    format!("{stem}{}", kid.ext)
+                } else {
+                    format!("{parent_dir}/{stem}{}", kid.ext)
+                };
                 if kid.as_dir {
                     out.path_of_dir.insert(entry.clone(), kid.node.path.clone());
                     out.dir_of.insert(kid.node.path.clone(), entry.clone());
@@ -248,8 +292,15 @@ pub fn layout(scan: &ScanResult) -> Layout {
                     if script.file_synced {
                         out.file_synced.push(kid.node.path.clone());
                     } else {
-                        out.scripts.insert(kid.node.path.clone(), (kid.node.class_name.clone(), script.revision.clone()));
-                        let file = if kid.as_dir { format!("{entry}/init{}", extension_of(&kid.node.class_name)) } else { entry.clone() };
+                        out.scripts.insert(
+                            kid.node.path.clone(),
+                            (kid.node.class_name.clone(), script.revision.clone()),
+                        );
+                        let file = if kid.as_dir {
+                            format!("{entry}/init{}", extension_of(&kid.node.class_name))
+                        } else {
+                            entry.clone()
+                        };
                         out.file_of.insert(kid.node.path.clone(), file);
                     }
                 }
@@ -272,7 +323,11 @@ pub struct Placement {
 }
 
 /// A script's intended place in Studio, read from its file path.
-pub fn placement_of(file: &str, known: &Layout, init_class_of: &dyn Fn(&str) -> Option<&'static str>) -> Result<Placement, String> {
+pub fn placement_of(
+    file: &str,
+    known: &Layout,
+    init_class_of: &dyn Fn(&str) -> Option<&'static str>,
+) -> Result<Placement, String> {
     let mut parts: Vec<&str> = file.split('/').collect();
     let file_name = parts.pop().unwrap_or("");
     let parsed = class_from_file(file_name).ok_or("not a .luau file")?;
@@ -287,9 +342,10 @@ pub fn placement_of(file: &str, known: &Layout, init_class_of: &dyn Fn(&str) -> 
         }
         let joined = parts.join("/");
         if let Some(path) = known.path_of_dir.get(&joined)
-            && !known.file_of.contains_key(path) {
-                return Err("that folder is a non-script instance in Studio; an init file cannot turn it into a script".into());
-            }
+            && !known.file_of.contains_key(path)
+        {
+            return Err("that folder is a non-script instance in Studio; an init file cannot turn it into a script".into());
+        }
         (name, dirs)
     } else {
         (decode_name(&parsed.stem), parts.clone())
@@ -304,28 +360,90 @@ pub fn placement_of(file: &str, known: &Layout, init_class_of: &dyn Fn(&str) -> 
         .enumerate()
         .map(|(offset, segment)| {
             let dir = dirs[..depth + offset + 1].join("/");
-            (decode_name(&strip_suffix(segment)), init_class_of(&dir).unwrap_or("Folder").to_string())
+            (
+                decode_name(&strip_suffix(segment)),
+                init_class_of(&dir).unwrap_or("Folder").to_string(),
+            )
         })
         .collect();
-    Ok(Placement { parent_path, parents, name, class_name: parsed.class_name })
+    Ok(Placement {
+        parent_path,
+        parents,
+        name,
+        class_name: parsed.class_name,
+    })
 }
 
 // --- plan ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    Push { file: String, path: String, revision: String, class_name: String },
-    Pull { file: String, path: String, revision: String, class_name: String },
-    Merge { file: String, path: String, revision: String, class_name: String },
-    Adopt { file: String, path: String, revision: String, class_name: String },
-    CreateStudio { file: String },
-    CreateDisk { file: String, path: String, revision: String, class_name: String },
-    DeleteStudio { file: String, path: String, revision: String },
-    DeleteDisk { file: String, path: String },
-    MoveStudio { file: String, from_file: String, path: String, revision: String, hash: String, class_name: String },
-    MoveDisk { file: String, from_file: String, path: String, revision: String, hash: String, class_name: String },
-    Forget { file: String },
-    Conflict { file: String, path: Option<String>, reason: String },
+    Push {
+        file: String,
+        path: String,
+        revision: String,
+        class_name: String,
+    },
+    Pull {
+        file: String,
+        path: String,
+        revision: String,
+        class_name: String,
+    },
+    Merge {
+        file: String,
+        path: String,
+        revision: String,
+        class_name: String,
+    },
+    Adopt {
+        file: String,
+        path: String,
+        revision: String,
+        class_name: String,
+    },
+    CreateStudio {
+        file: String,
+    },
+    CreateDisk {
+        file: String,
+        path: String,
+        revision: String,
+        class_name: String,
+    },
+    DeleteStudio {
+        file: String,
+        path: String,
+        revision: String,
+    },
+    DeleteDisk {
+        file: String,
+        path: String,
+    },
+    MoveStudio {
+        file: String,
+        from_file: String,
+        path: String,
+        revision: String,
+        hash: String,
+        class_name: String,
+    },
+    MoveDisk {
+        file: String,
+        from_file: String,
+        path: String,
+        revision: String,
+        hash: String,
+        class_name: String,
+    },
+    Forget {
+        file: String,
+    },
+    Conflict {
+        file: String,
+        path: Option<String>,
+        reason: String,
+    },
 }
 
 impl Action {
@@ -347,11 +465,23 @@ impl Action {
     }
 
     fn studio_side(&self) -> bool {
-        matches!(self, Action::Push { .. } | Action::CreateStudio { .. } | Action::DeleteStudio { .. } | Action::MoveStudio { .. })
+        matches!(
+            self,
+            Action::Push { .. }
+                | Action::CreateStudio { .. }
+                | Action::DeleteStudio { .. }
+                | Action::MoveStudio { .. }
+        )
     }
 
     fn disk_side(&self) -> bool {
-        matches!(self, Action::Pull { .. } | Action::CreateDisk { .. } | Action::DeleteDisk { .. } | Action::MoveDisk { .. })
+        matches!(
+            self,
+            Action::Pull { .. }
+                | Action::CreateDisk { .. }
+                | Action::DeleteDisk { .. }
+                | Action::MoveDisk { .. }
+        )
     }
 
     pub fn kind(&self) -> &'static str {
@@ -374,7 +504,12 @@ impl Action {
     /// One report line, e.g. "push          ServerScriptService/Main.server.luau".
     pub fn describe(&self) -> String {
         match self {
-            Action::MoveDisk { from_file, file, .. } | Action::MoveStudio { from_file, file, .. } => {
+            Action::MoveDisk {
+                from_file, file, ..
+            }
+            | Action::MoveStudio {
+                from_file, file, ..
+            } => {
                 format!("{:<13} {from_file} -> {file}", self.kind())
             }
             Action::Conflict { file, reason, .. } => format!("conflict      {file}: {reason}"),
@@ -414,16 +549,33 @@ pub struct Plan {
 /// Decides what each file needs. Deletions only ever follow a record, and a
 /// rename is recognised by content so a moved script stays the same instance.
 pub fn plan(input: PlanInput) -> Plan {
-    let PlanInput { manifest, studio, disk, in_scope, direction, prefer } = input;
+    let PlanInput {
+        manifest,
+        studio,
+        disk,
+        in_scope,
+        direction,
+        prefer,
+    } = input;
     let mut out = Plan::default();
     let mut emit = |a: Action| {
-        let blocked = (direction == Direction::Pull && a.studio_side()) || (direction == Direction::Push && a.disk_side());
-        if blocked { out.held.push(a) } else { out.actions.push(a) }
+        let blocked = (direction == Direction::Pull && a.studio_side())
+            || (direction == Direction::Push && a.disk_side());
+        if blocked {
+            out.held.push(a)
+        } else {
+            out.actions.push(a)
+        }
     };
 
-    let entries: Vec<(String, ManifestEntry)> =
-        manifest.files.iter().filter(|(_, e)| in_scope(&e.path)).map(|(f, e)| (f.clone(), e.clone())).collect();
-    let by_path: HashMap<&str, &(String, ManifestEntry)> = entries.iter().map(|e| (e.1.path.as_str(), e)).collect();
+    let entries: Vec<(String, ManifestEntry)> = manifest
+        .files
+        .iter()
+        .filter(|(_, e)| in_scope(&e.path))
+        .map(|(f, e)| (f.clone(), e.clone()))
+        .collect();
+    let by_path: HashMap<&str, &(String, ManifestEntry)> =
+        entries.iter().map(|e| (e.1.path.as_str(), e)).collect();
     let mut claimed: HashSet<String> = entries.iter().map(|e| e.0.clone()).collect();
 
     let mut studio_new: Vec<String> = Vec::new();
@@ -449,7 +601,9 @@ pub fn plan(input: PlanInput) -> Plan {
                 emit(Action::Conflict {
                     file: target.clone(),
                     path: Some(path.clone()),
-                    reason: format!("{path} should now be at {target}, but a different file is already there"),
+                    reason: format!(
+                        "{path} should now be at {target}, but a different file is already there"
+                    ),
                 });
                 continue;
             }
@@ -469,9 +623,18 @@ pub fn plan(input: PlanInput) -> Plan {
             if !studio_changed {
                 disk_gone.push(entry);
             } else if prefer == Some(Prefer::Studio) {
-                emit(Action::Pull { file: target.clone(), path: path.clone(), revision, class_name: class.clone() });
+                emit(Action::Pull {
+                    file: target.clone(),
+                    path: path.clone(),
+                    revision,
+                    class_name: class.clone(),
+                });
             } else if prefer == Some(Prefer::Disk) {
-                emit(Action::DeleteStudio { file: entry_file.clone(), path: path.clone(), revision });
+                emit(Action::DeleteStudio {
+                    file: entry_file.clone(),
+                    path: path.clone(),
+                    revision,
+                });
             } else {
                 emit(Action::Conflict {
                     file: entry_file.clone(),
@@ -483,11 +646,26 @@ pub fn plan(input: PlanInput) -> Plan {
         };
         let disk_changed = hash != &e.hash;
         if studio_changed && disk_changed {
-            emit(Action::Merge { file, path: path.clone(), revision, class_name: class.clone() });
+            emit(Action::Merge {
+                file,
+                path: path.clone(),
+                revision,
+                class_name: class.clone(),
+            });
         } else if disk_changed {
-            emit(Action::Push { file, path: path.clone(), revision: e.revision.clone(), class_name: e.class_name.clone() });
+            emit(Action::Push {
+                file,
+                path: path.clone(),
+                revision: e.revision.clone(),
+                class_name: e.class_name.clone(),
+            });
         } else if studio_changed {
-            emit(Action::Pull { file, path: path.clone(), revision, class_name: class.clone() });
+            emit(Action::Pull {
+                file,
+                path: path.clone(),
+                revision,
+                class_name: class.clone(),
+            });
         }
     }
 
@@ -499,8 +677,13 @@ pub fn plan(input: PlanInput) -> Plan {
         match disk.get(file) {
             None => emit(Action::Forget { file: file.clone() }),
             Some(h) if h == &e.hash => studio_gone.push(entry),
-            Some(_) if prefer == Some(Prefer::Disk) => emit(Action::CreateStudio { file: file.clone() }),
-            Some(_) if prefer == Some(Prefer::Studio) => emit(Action::DeleteDisk { file: file.clone(), path: e.path.clone() }),
+            Some(_) if prefer == Some(Prefer::Disk) => {
+                emit(Action::CreateStudio { file: file.clone() })
+            }
+            Some(_) if prefer == Some(Prefer::Studio) => emit(Action::DeleteDisk {
+                file: file.clone(),
+                path: e.path.clone(),
+            }),
             Some(_) => emit(Action::Conflict {
                 file: file.clone(),
                 path: Some(e.path.clone()),
@@ -509,35 +692,53 @@ pub fn plan(input: PlanInput) -> Plan {
         }
     }
 
-    let mut disk_new: Vec<String> = disk.keys().filter(|f| !claimed.contains(*f)).cloned().collect();
+    let mut disk_new: Vec<String> = disk
+        .keys()
+        .filter(|f| !claimed.contains(*f))
+        .cloned()
+        .collect();
     disk_new.sort();
     let mut disk_new_set: HashSet<String> = disk_new.iter().cloned().collect();
 
-    // Renamed or moved in Studio: the same text at a new path.
+    // Renamed or moved in Studio: the same text at a new path. Indexed, because a
+    // renamed top folder moves every script under it at once.
+    let mut arrivals: HashMap<(&str, &str), VecDeque<&String>> = HashMap::new();
+    for path in &studio_new {
+        let (class, revision) = &studio.scripts[path];
+        arrivals
+            .entry((revision.as_deref().unwrap_or(""), class))
+            .or_default()
+            .push_back(path);
+    }
+    let mut moved: HashSet<&String> = HashSet::new();
     for entry in studio_gone {
         let (file, e) = (&entry.0, &entry.1);
-        let found = studio_new.iter().position(|p| {
-            let (class, rev) = &studio.scripts[p];
-            rev.as_deref().unwrap_or("") == e.revision && class == &e.class_name
-        });
-        let Some(index) = found else {
-            emit(Action::DeleteDisk { file: file.clone(), path: e.path.clone() });
+        let found = arrivals
+            .get_mut(&(e.revision.as_str(), e.class_name.as_str()))
+            .and_then(VecDeque::pop_front);
+        let Some(matched) = found else {
+            emit(Action::DeleteDisk {
+                file: file.clone(),
+                path: e.path.clone(),
+            });
             continue;
         };
-        let matched = studio_new.remove(index);
-        let target = studio.file_of[&matched].clone();
+        moved.insert(matched);
+        let target = studio.file_of[matched].clone();
         if disk_new_set.contains(&target) {
             emit(Action::Conflict {
                 file: target,
                 path: Some(matched.clone()),
-                reason: format!("{matched} was moved in Studio, but a different file already exists at its new place"),
+                reason: format!(
+                    "{matched} was moved in Studio, but a different file already exists at its new place"
+                ),
             });
             continue;
         }
         emit(Action::MoveDisk {
             file: target,
             from_file: file.clone(),
-            path: matched,
+            path: matched.clone(),
             revision: e.revision.clone(),
             hash: e.hash.clone(),
             class_name: e.class_name.clone(),
@@ -545,15 +746,26 @@ pub fn plan(input: PlanInput) -> Plan {
     }
 
     // Renamed or moved on disk: the same text in a new file.
+    let mut new_files: HashMap<(&str, &str), VecDeque<&String>> = HashMap::new();
+    for file in &disk_new {
+        if let Some(class) = class_from_file(file.rsplit('/').next().unwrap_or("")) {
+            new_files
+                .entry((disk[file].as_str(), class.class_name))
+                .or_default()
+                .push_back(file);
+        }
+    }
     for entry in disk_gone {
         let (file, e) = (&entry.0, &entry.1);
-        let matched = disk_new.iter().find(|f| {
-            disk_new_set.contains(*f)
-                && disk.get(*f) == Some(&e.hash)
-                && class_from_file(f.rsplit('/').next().unwrap_or("")).is_some_and(|c| c.class_name == e.class_name)
-        });
-        let Some(matched) = matched.cloned() else {
-            emit(Action::DeleteStudio { file: file.clone(), path: e.path.clone(), revision: e.revision.clone() });
+        let found = new_files
+            .get_mut(&(e.hash.as_str(), e.class_name.as_str()))
+            .and_then(VecDeque::pop_front);
+        let Some(matched) = found.cloned() else {
+            emit(Action::DeleteStudio {
+                file: file.clone(),
+                path: e.path.clone(),
+                revision: e.revision.clone(),
+            });
             continue;
         };
         disk_new_set.remove(&matched);
@@ -567,15 +779,25 @@ pub fn plan(input: PlanInput) -> Plan {
         });
     }
 
-    studio_new.sort();
-    for path in studio_new {
+    // Already in path order, as `scripts` was.
+    for path in studio_new.iter().filter(|p| !moved.contains(p)).cloned() {
         let target = studio.file_of[&path].clone();
         let (class, rev) = &studio.scripts[&path];
         let revision = rev.clone().unwrap_or_default();
         if disk_new_set.remove(&target) {
-            emit(Action::Adopt { file: target, path, revision, class_name: class.clone() });
+            emit(Action::Adopt {
+                file: target,
+                path,
+                revision,
+                class_name: class.clone(),
+            });
         } else {
-            emit(Action::CreateDisk { file: target, path, revision, class_name: class.clone() });
+            emit(Action::CreateDisk {
+                file: target,
+                path,
+                revision,
+                class_name: class.clone(),
+            });
         }
     }
     for file in disk_new {
@@ -598,7 +820,17 @@ mod tests {
 
     #[test]
     fn names_round_trip() {
-        for name in ["Config.server", "init", "CON", "a/b", "trail.", "%x", "", "..", "Shop"] {
+        for name in [
+            "Config.server",
+            "init",
+            "CON",
+            "a/b",
+            "trail.",
+            "%x",
+            "",
+            "..",
+            "Shop",
+        ] {
             let enc = encode_name(name, true);
             assert_eq!(decode_name(&enc), name, "{name} -> {enc}");
         }
@@ -613,9 +845,31 @@ mod tests {
     }
 
     #[test]
+    fn a_name_ending_like_a_collision_suffix_keeps_its_own_file() {
+        assert_eq!(decode_name(&strip_suffix(&encode_name("A~2", true))), "A~2");
+        let node = |path: &str, name: &str| serde_json::json!({ "path": path, "name": name, "className": "ModuleScript", "parent": 1 });
+        let scan: ScanResult = serde_json::from_value(serde_json::json!({
+            "nodes": [
+                { "path": "R", "name": "R", "className": "Folder", "parent": 0 },
+                node("R.A", "A"), node("R.A[2]", "A"), node("R.A~2", "A~2")
+            ],
+            "items": [{ "node": 2 }, { "node": 3 }, { "node": 4 }]
+        }))
+        .unwrap();
+        let files: HashSet<String> = layout(&scan).file_of.into_values().collect();
+        assert_eq!(files.len(), 3, "{files:?}");
+    }
+
+    #[test]
     fn classifies_files() {
-        assert_eq!(class_from_file("Main.server.luau").unwrap().class_name, "Script");
-        assert_eq!(class_from_file("ui.client.lua").unwrap().class_name, "LocalScript");
+        assert_eq!(
+            class_from_file("Main.server.luau").unwrap().class_name,
+            "Script"
+        );
+        assert_eq!(
+            class_from_file("ui.client.lua").unwrap().class_name,
+            "LocalScript"
+        );
         assert!(class_from_file("init.luau").unwrap().init);
         assert!(class_from_file("readme.md").is_none());
     }
@@ -636,8 +890,14 @@ mod tests {
     #[test]
     fn lays_out_scripts_with_children_as_folders() {
         let l = layout(&scan());
-        assert_eq!(l.file_of["ServerScriptService.Main"], "ServerScriptService/Main/init.server.luau");
-        assert_eq!(l.file_of["ServerScriptService.Main.Util"], "ServerScriptService/Main/Util.luau");
+        assert_eq!(
+            l.file_of["ServerScriptService.Main"],
+            "ServerScriptService/Main/init.server.luau"
+        );
+        assert_eq!(
+            l.file_of["ServerScriptService.Main.Util"],
+            "ServerScriptService/Main/Util.luau"
+        );
     }
 
     #[test]
@@ -645,9 +905,20 @@ mod tests {
         let l = layout(&scan());
         let m = Manifest::default();
         let disk = HashMap::new();
-        let p = plan(PlanInput { manifest: &m, studio: &l, disk: &disk, in_scope: &|_| true, direction: Direction::Both, prefer: None });
+        let p = plan(PlanInput {
+            manifest: &m,
+            studio: &l,
+            disk: &disk,
+            in_scope: &|_| true,
+            direction: Direction::Both,
+            prefer: None,
+        });
         assert_eq!(p.actions.len(), 2);
-        assert!(p.actions.iter().all(|a| matches!(a, Action::CreateDisk { .. })));
+        assert!(
+            p.actions
+                .iter()
+                .all(|a| matches!(a, Action::CreateDisk { .. }))
+        );
     }
 
     #[test]
@@ -656,11 +927,26 @@ mod tests {
         let mut m = Manifest::default();
         m.files.insert(
             "ServerScriptService/Main/Util.luau".into(),
-            ManifestEntry { path: "ServerScriptService.Main.Util".into(), class_name: "ModuleScript".into(), revision: "old".into(), hash: "h0".into() },
+            ManifestEntry {
+                path: "ServerScriptService.Main.Util".into(),
+                class_name: "ModuleScript".into(),
+                revision: "old".into(),
+                hash: "h0".into(),
+            },
         );
         let mut disk = HashMap::new();
-        disk.insert("ServerScriptService/Main/Util.luau".to_string(), "h1".to_string());
-        let p = plan(PlanInput { manifest: &m, studio: &l, disk: &disk, in_scope: &|_| true, direction: Direction::Both, prefer: None });
+        disk.insert(
+            "ServerScriptService/Main/Util.luau".to_string(),
+            "h1".to_string(),
+        );
+        let p = plan(PlanInput {
+            manifest: &m,
+            studio: &l,
+            disk: &disk,
+            in_scope: &|_| true,
+            direction: Direction::Both,
+            prefer: None,
+        });
         assert!(p.actions.iter().any(|a| matches!(a, Action::Merge { .. })));
     }
 }

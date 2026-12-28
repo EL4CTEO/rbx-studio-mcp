@@ -16,19 +16,38 @@ const INSTANCE_WRITE: &str = "universe.place.instance:write";
 const MAX_CHILD_PAGES: usize = 10;
 
 /// Polls an Open Cloud long-running Operation to completion.
-async fn await_operation(credentials: &Credentials, started: Value, scope: &'static str) -> Result<Value> {
+async fn await_operation(
+    credentials: &Credentials,
+    started: Value,
+    scope: &'static str,
+) -> Result<Value> {
     let mut operation = started;
     let deadline = Instant::now() + OPERATION_TIMEOUT;
     let mut attempt = 0;
     while operation.get("done").and_then(Value::as_bool) != Some(true) {
-        let Some(path) = operation.get("path").and_then(Value::as_str).map(str::to_string) else {
-            return Err(ToolError::new("NO_OPERATION", "Roblox did not say where to track this request."));
+        let Some(path) = operation
+            .get("path")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Err(ToolError::new(
+                "NO_OPERATION",
+                "Roblox did not say where to track this request.",
+            ));
         };
         if Instant::now() >= deadline {
-            return Err(ToolError::new("TIMEOUT", "Roblox did not finish this request in time."));
+            return Err(ToolError::new(
+                "TIMEOUT",
+                "Roblox did not finish this request in time.",
+            ));
         }
         report_progress("waiting for Roblox to finish the operation");
-        tokio::time::sleep(Duration::from_millis(poll_delay_ms(attempt, OPERATION_CEILING_MS, 250))).await;
+        tokio::time::sleep(Duration::from_millis(poll_delay_ms(
+            attempt,
+            OPERATION_CEILING_MS,
+            250,
+        )))
+        .await;
         attempt += 1;
         operation = call(credentials, &Call::get(format!("/cloud/v2/{path}"), scope)).await?;
     }
@@ -46,27 +65,64 @@ async fn await_operation(credentials: &Credentials, started: Value, scope: &'sta
             .map(str::to_string)
             .or_else(|| error.get("code").map(|c| c.to_string()))
             .unwrap_or_else(|| "no reason given".into());
-        return Err(ToolError::new("OPERATION_FAILED", format!("Roblox refused: {why}")));
+        return Err(ToolError::new(
+            "OPERATION_FAILED",
+            format!("Roblox refused: {why}"),
+        ));
     }
-    Ok(operation.get("response").cloned().unwrap_or_else(|| json!({})))
+    Ok(operation
+        .get("response")
+        .cloned()
+        .unwrap_or_else(|| json!({})))
 }
 
 fn instance_path(universe: &str, place: &str, instance: &str) -> String {
-    format!("/cloud/v2/universes/{}/places/{}/instances/{}", enc(universe), enc(place), enc(instance))
+    format!(
+        "/cloud/v2/universes/{}/places/{}/instances/{}",
+        enc(universe),
+        enc(place),
+        enc(instance)
+    )
 }
 
 /// Flattens one cloud instance into the shape the script tools speak.
 fn describe(entry: &Value) -> Value {
     let engine = entry.get("engineInstance").cloned().unwrap_or_default();
-    let details = engine.get("Details").and_then(Value::as_object).cloned().unwrap_or_default();
-    let class = details.keys().next().cloned().unwrap_or_else(|| "Instance".into());
+    let details = engine
+        .get("Details")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let class = details
+        .keys()
+        .next()
+        .cloned()
+        .unwrap_or_else(|| "Instance".into());
     let body = details.get(&class).cloned().unwrap_or_default();
     let mut out = Map::new();
-    out.insert("id".into(), engine.get("Id").cloned().unwrap_or(Value::Null));
-    out.insert("name".into(), engine.get("Name").cloned().unwrap_or(Value::Null));
+    out.insert(
+        "id".into(),
+        engine.get("Id").cloned().unwrap_or(Value::Null),
+    );
+    out.insert(
+        "name".into(),
+        engine.get("Name").cloned().unwrap_or(Value::Null),
+    );
     out.insert("className".into(), Value::String(class));
-    out.insert("hasChildren".into(), Value::Bool(entry.get("hasChildren").and_then(Value::as_bool).unwrap_or(false)));
-    for (from, to) in [("Source", "source"), ("Enabled", "enabled"), ("RunContext", "runContext")] {
+    out.insert(
+        "hasChildren".into(),
+        Value::Bool(
+            entry
+                .get("hasChildren")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        ),
+    );
+    for (from, to) in [
+        ("Source", "source"),
+        ("Enabled", "enabled"),
+        ("RunContext", "runContext"),
+    ] {
         if let Some(v) = body.get(from) {
             out.insert(to.into(), v.clone());
         }
@@ -80,8 +136,14 @@ pub struct Place<'a> {
 }
 
 pub async fn instance(credentials: &Credentials, at: &Place<'_>, id: &str) -> Result<Value> {
-    let started = call(credentials, &Call::get(instance_path(at.universe, at.place, id), INSTANCE_READ)).await?;
-    Ok(describe(&await_operation(credentials, started, INSTANCE_READ).await?))
+    let started = call(
+        credentials,
+        &Call::get(instance_path(at.universe, at.place, id), INSTANCE_READ),
+    )
+    .await?;
+    Ok(describe(
+        &await_operation(credentials, started, INSTANCE_READ).await?,
+    ))
 }
 
 pub struct Children {
@@ -89,16 +151,33 @@ pub struct Children {
     pub next_page_token: Option<String>,
 }
 
-pub async fn children(credentials: &Credentials, at: &Place<'_>, id: &str, limit: usize, token: Option<&str>) -> Result<Children> {
-    let request = Call::get(format!("{}:listChildren", instance_path(at.universe, at.place, id)), INSTANCE_READ)
-        .query("maxPageSize", limit.min(100))
-        .query_opt("pageToken", token);
+pub async fn children(
+    credentials: &Credentials,
+    at: &Place<'_>,
+    id: &str,
+    limit: usize,
+    token: Option<&str>,
+) -> Result<Children> {
+    let request = Call::get(
+        format!("{}:listChildren", instance_path(at.universe, at.place, id)),
+        INSTANCE_READ,
+    )
+    .query("maxPageSize", limit.min(100))
+    .query_opt("pageToken", token);
     let started = call(credentials, &request).await?;
     let done = await_operation(credentials, started, INSTANCE_READ).await?;
-    let items = done.get("instances").and_then(Value::as_array).cloned().unwrap_or_default();
+    let items = done
+        .get("instances")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     Ok(Children {
         items: items.iter().take(limit).map(describe).collect(),
-        next_page_token: done.get("nextPageToken").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string),
+        next_page_token: done
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string),
     })
 }
 
@@ -108,7 +187,11 @@ pub struct Resolved {
 }
 
 /// Resolves a dot path by walking from the root: one listChildren per segment.
-pub async fn resolve_path(credentials: &Credentials, at: &Place<'_>, path: &str) -> Result<Resolved> {
+pub async fn resolve_path(
+    credentials: &Credentials,
+    at: &Place<'_>,
+    path: &str,
+) -> Result<Resolved> {
     let segments: Vec<&str> = path.split('.').filter(|s| !s.is_empty()).collect();
     if segments.is_empty() {
         return Err(ToolError::bad_params("A live script path cannot be empty."));
@@ -121,7 +204,11 @@ pub async fn resolve_path(credentials: &Credentials, at: &Place<'_>, path: &str)
         let mut token: Option<String> = None;
         for page in 0..MAX_CHILD_PAGES {
             let kids = children(credentials, at, &current, 100, token.as_deref()).await?;
-            matched = kids.items.iter().find(|e| e.get("name").and_then(Value::as_str) == Some(segment)).cloned();
+            matched = kids
+                .items
+                .iter()
+                .find(|e| e.get("name").and_then(Value::as_str) == Some(segment))
+                .cloned();
             if page == 0 {
                 first_page = kids.items;
             }
@@ -131,9 +218,21 @@ pub async fn resolve_path(credentials: &Credentials, at: &Place<'_>, path: &str)
             }
         }
         let Some(hit) = matched else {
-            let names: Vec<String> =
-                first_page.iter().take(12).map(|e| e.get("name").and_then(Value::as_str).unwrap_or("").to_string()).collect();
-            let where_ = if current == "root" { "the root".to_string() } else { current.clone() };
+            let names: Vec<String> = first_page
+                .iter()
+                .take(12)
+                .map(|e| {
+                    e.get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string()
+                })
+                .collect();
+            let where_ = if current == "root" {
+                "the root".to_string()
+            } else {
+                current.clone()
+            };
             return Err(ToolError::hint(
                 "NOT_FOUND",
                 format!("The published place has no \"{segment}\" under {where_}."),
@@ -147,19 +246,32 @@ pub async fn resolve_path(credentials: &Credentials, at: &Place<'_>, path: &str)
                 },
             ));
         };
-        current = hit.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        current = hit
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         found = Some(hit);
     }
     Ok(Resolved {
         id: current,
-        class_name: found.as_ref().and_then(|f| f.get("className")).and_then(Value::as_str).unwrap_or("Instance").to_string(),
+        class_name: found
+            .as_ref()
+            .and_then(|f| f.get("className"))
+            .and_then(Value::as_str)
+            .unwrap_or("Instance")
+            .to_string(),
     })
 }
 
 /// A short fingerprint of published source, compared only with itself.
 pub fn revision(source: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(source.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect()
+    Sha256::digest(source.as_bytes())
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 pub async fn script_write(
@@ -174,7 +286,9 @@ pub async fn script_write(
     if bytes > 200_000 {
         return Err(ToolError::new(
             "TOO_LARGE",
-            format!("That source is {bytes} bytes; Roblox accepts 200,000 for a cloud script edit."),
+            format!(
+                "That source is {bytes} bytes; Roblox accepts 200,000 for a cloud script edit."
+            ),
         ));
     }
     // The API has no etag, so re-read just before writing.
@@ -184,7 +298,9 @@ pub async fn script_write(
         if found != expected {
             return Err(ToolError::hint(
                 "STALE_SCRIPT",
-                format!("The published script changed since it was read (expected rev {expected}, found {found})."),
+                format!(
+                    "The published script changed since it was read (expected rev {expected}, found {found})."
+                ),
                 "Somebody published or edited it in the meantime. Read it again with `script_read target=\"live\"` and rebuild the edit against what is there now.",
             ));
         }
@@ -207,7 +323,12 @@ pub async fn script_write(
 }
 
 /// Rolls live servers onto the newly published version; bleed-off by default.
-pub async fn restart_servers(credentials: &Credentials, universe: &str, place_ids: Option<Vec<i64>>, bleed_minutes: Option<u32>) -> Result<Value> {
+pub async fn restart_servers(
+    credentials: &Credentials,
+    universe: &str,
+    place_ids: Option<Vec<i64>>,
+    bleed_minutes: Option<u32>,
+) -> Result<Value> {
     let bleed = bleed_minutes.unwrap_or(10);
     let mut body = json!({ "bleedOffServers": bleed > 0 });
     if let Some(ids) = place_ids {
@@ -216,7 +337,15 @@ pub async fn restart_servers(credentials: &Credentials, universe: &str, place_id
     if bleed > 0 {
         body["bleedOffDurationMinutes"] = json!(bleed);
     }
-    call(credentials, &Call::post(format!("/cloud/v2/universes/{}:restartServers", enc(universe)), "universe:write").json(body)).await?;
+    call(
+        credentials,
+        &Call::post(
+            format!("/cloud/v2/universes/{}:restartServers", enc(universe)),
+            "universe:write",
+        )
+        .json(body),
+    )
+    .await?;
     Ok(json!({
         "restarted": true,
         "universeId": universe,
@@ -229,11 +358,19 @@ pub async fn restart_servers(credentials: &Credentials, universe: &str, place_id
     }))
 }
 
-pub async fn publish_message(credentials: &Credentials, universe: &str, topic: &str, message: &str) -> Result<Value> {
+pub async fn publish_message(
+    credentials: &Credentials,
+    universe: &str,
+    topic: &str,
+    message: &str,
+) -> Result<Value> {
     call(
         credentials,
-        &Call::post(format!("/cloud/v2/universes/{}:publishMessage", enc(universe)), "universe-messaging-service:publish")
-            .json(json!({ "topic": topic, "message": message })),
+        &Call::post(
+            format!("/cloud/v2/universes/{}:publishMessage", enc(universe)),
+            "universe-messaging-service:publish",
+        )
+        .json(json!({ "topic": topic, "message": message })),
     )
     .await?;
     Ok(json!({
@@ -247,12 +384,18 @@ pub async fn publish_message(credentials: &Credentials, universe: &str, topic: &
 pub async fn snapshot_data_stores(credentials: &Credentials, universe: &str) -> Result<Value> {
     let result = call(
         credentials,
-        &Call::post(format!("/cloud/v2/universes/{}/data-stores:snapshot", enc(universe)), "universe-datastores.control:snapshot")
-            .json(json!({})),
+        &Call::post(
+            format!("/cloud/v2/universes/{}/data-stores:snapshot", enc(universe)),
+            "universe-datastores.control:snapshot",
+        )
+        .json(json!({})),
     )
     .await?;
     let taken = result.get("newSnapshotTaken").and_then(Value::as_bool) == Some(true);
-    let latest = result.get("latestSnapshotTime").cloned().unwrap_or(Value::Null);
+    let latest = result
+        .get("latestSnapshotTime")
+        .cloned()
+        .unwrap_or(Value::Null);
     Ok(json!({
         "newSnapshotTaken": taken,
         "latestSnapshotTime": latest,
@@ -294,8 +437,11 @@ pub async fn set_restriction(credentials: &Credentials, r: Restriction<'_>) -> R
     }
     let result = call(
         credentials,
-        &Call::patch(format!("{base}/user-restrictions/{}", enc(r.user)), "universe.user-restriction:write")
-            .json(json!({ "gameJoinRestriction": restriction })),
+        &Call::patch(
+            format!("{base}/user-restrictions/{}", enc(r.user)),
+            "universe.user-restriction:write",
+        )
+        .json(json!({ "gameJoinRestriction": restriction })),
     )
     .await?;
     Ok(json!({
@@ -312,21 +458,36 @@ pub async fn set_restriction(credentials: &Credentials, r: Restriction<'_>) -> R
 }
 
 /// Server Management pages in PascalCase, so it has its own loop.
-async fn server_pages(credentials: &Credentials, path: String, field: &str, limit: usize, query: Vec<(&str, Option<String>)>) -> Result<(Vec<Value>, bool, bool)> {
+async fn server_pages(
+    credentials: &Credentials,
+    path: String,
+    field: &str,
+    limit: usize,
+    query: Vec<(&str, Option<String>)>,
+) -> Result<(Vec<Value>, bool, bool)> {
     let mut items = Vec::new();
     let mut token: Option<String> = None;
     let mut partial = false;
     loop {
-        let mut request = Call::get(path.clone(), "universe:read").query("MaxPageSize", (limit - items.len()).min(100));
+        let mut request = Call::get(path.clone(), "universe:read")
+            .query("MaxPageSize", (limit - items.len()).min(100));
         for (k, v) in &query {
             request = request.query_opt(k, v.clone());
         }
         request = request.query_opt("PageToken", token.clone());
         let page = call(credentials, &request).await?;
-        let batch = page.get(field).and_then(Value::as_array).cloned().unwrap_or_default();
+        let batch = page
+            .get(field)
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         let empty = batch.is_empty();
         items.extend(batch);
-        token = page.get("nextPageToken").and_then(Value::as_str).filter(|t| !t.is_empty()).map(str::to_string);
+        token = page
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string);
         partial |= page.get("activeServersFetchError") == Some(&Value::Bool(true))
             || page.get("shutdownServersFetchError") == Some(&Value::Bool(true));
         if token.is_none() || items.len() >= limit || empty {
@@ -336,10 +497,19 @@ async fn server_pages(credentials: &Credentials, path: String, field: &str, limi
     }
 }
 
-pub async fn list_game_servers(credentials: &Credentials, at: &Place<'_>, limit: usize, filter: Option<String>) -> Result<Value> {
+pub async fn list_game_servers(
+    credentials: &Credentials,
+    at: &Place<'_>,
+    limit: usize,
+    filter: Option<String>,
+) -> Result<Value> {
     let (items, more, partial) = server_pages(
         credentials,
-        format!("/server-management/v1/universes/{}/places/{}/versions/-/game-servers", enc(at.universe), enc(at.place)),
+        format!(
+            "/server-management/v1/universes/{}/places/{}/versions/-/game-servers",
+            enc(at.universe),
+            enc(at.place)
+        ),
         "gameServers",
         limit,
         vec![("Filter", filter), ("OrderBy", Some("uptime desc".into()))],
@@ -377,7 +547,10 @@ pub fn frames_of(raw: Option<&Value>) -> Option<Vec<String>> {
     };
     let frames = frames.as_array().filter(|f| !f.is_empty())?;
     let usable = frames.iter().all(|f| {
-        f.get("scriptPath").and_then(Value::as_str).is_some_and(|p| !p.is_empty()) && f.get("line").is_some_and(Value::is_number)
+        f.get("scriptPath")
+            .and_then(Value::as_str)
+            .is_some_and(|p| !p.is_empty())
+            && f.get("line").is_some_and(Value::is_number)
     });
     if !usable {
         return None;
@@ -387,9 +560,21 @@ pub fn frames_of(raw: Option<&Value>) -> Option<Vec<String>> {
             .iter()
             .map(|f| {
                 let path = f.get("scriptPath").and_then(Value::as_str).unwrap_or("?");
-                let line = f.get("line").map(|l| l.to_string()).unwrap_or_else(|| "?".into());
-                let func = f.get("functionName").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| format!(" in {s}")).unwrap_or_default();
-                let dynamic = if f.get("isDynamic") == Some(&Value::Bool(true)) { " (runtime clone)" } else { "" };
+                let line = f
+                    .get("line")
+                    .map(|l| l.to_string())
+                    .unwrap_or_else(|| "?".into());
+                let func = f
+                    .get("functionName")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!(" in {s}"))
+                    .unwrap_or_default();
+                let dynamic = if f.get("isDynamic") == Some(&Value::Bool(true)) {
+                    " (runtime clone)"
+                } else {
+                    ""
+                };
                 format!("{path}:{line}{func}{dynamic}")
             })
             .collect(),
@@ -408,10 +593,20 @@ pub async fn list_server_logs(
 ) -> Result<Value> {
     let mut filters = Vec::new();
     if let Some(s) = severity {
-        filters.push(format!("severity == {}", SEVERITY_NAMES.iter().position(|n| *n == s).map(|i| i as i64).unwrap_or(-1)));
+        filters.push(format!(
+            "severity == {}",
+            SEVERITY_NAMES
+                .iter()
+                .position(|n| *n == s)
+                .map(|i| i as i64)
+                .unwrap_or(-1)
+        ));
     }
     if let Some(q) = search {
-        filters.push(format!("search == {}", serde_json::to_string(q).unwrap_or_default()));
+        filters.push(format!(
+            "search == {}",
+            serde_json::to_string(q).unwrap_or_default()
+        ));
     }
     let (items, more, _) = server_pages(
         credentials,
@@ -424,7 +619,10 @@ pub async fn list_server_logs(
         "gameServerLogs",
         limit,
         vec![
-            ("Filter", (!filters.is_empty()).then(|| filters.join(" && "))),
+            (
+                "Filter",
+                (!filters.is_empty()).then(|| filters.join(" && ")),
+            ),
             ("OrderBy", Some("message_timestamp desc".into())),
         ],
     )
@@ -434,14 +632,25 @@ pub async fn list_server_logs(
         .map(|e| {
             let time = e
                 .get("messageTimestampMs")
-                .and_then(|t| t.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| t.as_u64()))
+                .and_then(|t| {
+                    t.as_str()
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .or_else(|| t.as_u64())
+                })
                 .map(crate::tools::iso);
             let level = e
                 .get("severity")
                 .and_then(Value::as_i64)
                 .and_then(|i| SEVERITY_NAMES.get(i as usize).map(|s| s.to_string()))
-                .unwrap_or_else(|| e.get("severity").map(|s| s.to_string()).unwrap_or_else(|| "undefined".into()));
-            let repeats = e.get("skippedCount").and_then(Value::as_i64).unwrap_or(0) + e.get("rateLimitedCount").and_then(Value::as_i64).unwrap_or(0);
+                .unwrap_or_else(|| {
+                    e.get("severity")
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| "undefined".into())
+                });
+            let repeats = e.get("skippedCount").and_then(Value::as_i64).unwrap_or(0)
+                + e.get("rateLimitedCount")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
             prune(json!({
                 "time": time,
                 "level": level,
@@ -456,10 +665,17 @@ pub async fn list_server_logs(
     Ok(json!({ "items": rows, "more": more }))
 }
 
-pub async fn list_restrictions(credentials: &Credentials, universe: &str, limit: usize) -> Result<Value> {
+pub async fn list_restrictions(
+    credentials: &Credentials,
+    universe: &str,
+    limit: usize,
+) -> Result<Value> {
     let page = paged(
         credentials,
-        Call::get(format!("/cloud/v2/universes/{}/user-restrictions", enc(universe)), "universe.user-restriction:read"),
+        Call::get(
+            format!("/cloud/v2/universes/{}/user-restrictions", enc(universe)),
+            "universe.user-restriction:read",
+        ),
         "userRestrictions",
         limit,
     )
@@ -483,13 +699,29 @@ pub async fn list_restrictions(credentials: &Credentials, universe: &str, limit:
 }
 
 pub async fn get_user(credentials: &Credentials, user: &str) -> Result<Value> {
-    call(credentials, &Call::get(format!("/cloud/v2/users/{}", enc(user)), "user.advanced:read")).await
+    call(
+        credentials,
+        &Call::get(
+            format!("/cloud/v2/users/{}", enc(user)),
+            "user.advanced:read",
+        ),
+    )
+    .await
 }
 
-pub async fn get_inventory(credentials: &Credentials, user: &str, limit: usize, filter: Option<String>) -> Result<Value> {
+pub async fn get_inventory(
+    credentials: &Credentials,
+    user: &str,
+    limit: usize,
+    filter: Option<String>,
+) -> Result<Value> {
     let page = paged(
         credentials,
-        Call::get(format!("/cloud/v2/users/{}/inventory-items", enc(user)), "user.inventory-item:read").query_opt("filter", filter),
+        Call::get(
+            format!("/cloud/v2/users/{}/inventory-items", enc(user)),
+            "user.inventory-item:read",
+        )
+        .query_opt("filter", filter),
         "inventoryItems",
         limit,
     )
@@ -502,7 +734,13 @@ pub async fn get_inventory(credentials: &Credentials, user: &str, limit: usize, 
 pub async fn asset_quotas(credentials: &Credentials) -> Result<Value> {
     let page = paged(
         credentials,
-        Call::get(format!("/cloud/v2/users/{}/asset-quotas", enc(&credentials.creator_id)), "assets:write"),
+        Call::get(
+            format!(
+                "/cloud/v2/users/{}/asset-quotas",
+                enc(&credentials.creator_id)
+            ),
+            "assets:write",
+        ),
         "assetQuotas",
         50,
     )
@@ -512,7 +750,12 @@ pub async fn asset_quotas(credentials: &Credentials) -> Result<Value> {
         .iter()
         .filter(|e| e.get("quotaType").and_then(Value::as_str) == Some("RATE_LIMIT_UPLOAD"))
         .map(|e| {
-            let num = |v: Option<&Value>| v.and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+            let num = |v: Option<&Value>| {
+                v.and_then(|v| {
+                    v.as_f64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+            };
             let capacity = num(e.get("capacity"));
             let used = num(e.get("usage")).unwrap_or(0.0);
             prune(json!({

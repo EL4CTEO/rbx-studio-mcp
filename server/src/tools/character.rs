@@ -142,7 +142,10 @@ async fn character(ctx: Arc<Ctx>, a: CharArgs) -> Result<ToolResult> {
                 table(
                     &["index", "action", "position", "label"],
                     arr_of(&r, "waypoints"),
-                    PageMeta { more: Some("walking waypoints between these are omitted".into()), ..Default::default() },
+                    PageMeta {
+                        more: Some("walking waypoints between these are omitted".into()),
+                        ..Default::default()
+                    },
                 )
                 .text_of(),
             );
@@ -153,7 +156,9 @@ async fn character(ctx: Arc<Ctx>, a: CharArgs) -> Result<ToolResult> {
             let r = call(
                 &ctx,
                 "character.moveTo",
-                agent(json!({ "to": a.to, "path": a.path, "direct": a.direct, "player": a.player })),
+                agent(
+                    json!({ "to": a.to, "path": a.path, "direct": a.direct, "player": a.player }),
+                ),
                 studio,
                 Some(60_000.0),
             )
@@ -175,12 +180,29 @@ async fn character(ctx: Arc<Ctx>, a: CharArgs) -> Result<ToolResult> {
             Ok(json(&r, note.as_deref()))
         }
         CharOp::Act => {
-            let action = a.action.map(|x| serde_json::to_value(x).unwrap_or_default()).unwrap_or(json!("jump"));
-            let r = call(&ctx, "character.act", json!({ "action": action, "to": a.to, "tool": a.tool, "player": a.player }), studio, None).await?;
+            let action = a
+                .action
+                .map(|x| serde_json::to_value(x).unwrap_or_default())
+                .unwrap_or(json!("jump"));
+            let r = call(
+                &ctx,
+                "character.act",
+                json!({ "action": action, "to": a.to, "tool": a.tool, "player": a.player }),
+                studio,
+                None,
+            )
+            .await?;
             Ok(json(&r, None))
         }
         CharOp::State => {
-            let r = call(&ctx, "character.state", json!({ "player": a.player }), studio, None).await?;
+            let r = call(
+                &ctx,
+                "character.state",
+                json!({ "player": a.player }),
+                studio,
+                None,
+            )
+            .await?;
             Ok(json(&r, None))
         }
     }
@@ -189,24 +211,7 @@ async fn character(ctx: Arc<Ctx>, a: CharArgs) -> Result<ToolResult> {
 pub fn tools() -> Vec<Tool> {
     vec![define(
         spec("character", "Drive the player during a playtest").destructive(false),
-        "Moves and acts as the player character in a running playtest, so gameplay can be tested without asking the \
-         user to play it.\n\n\
-         `moveTo` walks to a position or to an instance, following a path computed around walls and gaps rather than a \
-         straight line into them. It reports whether it ACTUALLY ARRIVED and how far short it stopped — a route blocked \
-         by something you did not know about otherwise looks identical to a successful walk.\n\n\
-         `act` does the one-shot things worth testing: jump, sit, stand, respawn, kill (to exercise the death and \
-         respawn path), teleport, and `equip`/`activate` to use a Tool — which is how combat gets tested, since Activate \
-         is exactly what a mouse click triggers. Note that teleport skips everything in between, so triggers and \
-         collisions along the route do not fire — walk if you are testing those.\n\n\
-         `state` reports position, health, walk speed and what the humanoid is doing. Call it before and after anything \
-         else here.\n\n\
-         This drives the Humanoid directly rather than simulating keystrokes, which is the right tool for going places: \
-         pathfinding around a wall is one call here and a sequence of guessed key presses otherwise. For anything bound \
-         to a control rather than to movement — does E open the door, does the sprint key work, does Escape close the \
-         menu — use `input`, which sends real key and mouse events.\n\n\
-         REQUIRES A RUNNING PLAYTEST, and the character lives in the playtest's data model — address these to the \
-         playtest's studioId from `list_studios`, not the editor's. Run mode has no character at all; use `playtest \
-         op=play`.",
+        include_str!("descriptions/character.md"),
         character,
     )]
 }

@@ -693,6 +693,9 @@ local DESCRIBERS: { [string]: Describer } = {
 	["assets.peek"] = function(params)
 		return string.format("Look inside asset %s without inserting it", tostring(params.assetId))
 	end,
+	["assets.publish"] = function(params)
+		return if params.live == true then "Publish the place, live to players" else "Save the place to Roblox"
+	end,
 	["assets.bake"] = function(params)
 		return "Bake " .. subjectOf(params.paths, "instance")
 	end,

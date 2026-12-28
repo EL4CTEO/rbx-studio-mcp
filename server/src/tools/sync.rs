@@ -68,7 +68,12 @@ struct Args {
 }
 
 fn render(report: &SyncReport, heading: &str) -> String {
-    let mut out = vec![format!("{heading}: {}  ({} <-> {})", sync::summarise(report), report.place, report.dir)];
+    let mut out = vec![format!(
+        "{heading}: {}  ({} <-> {})",
+        sync::summarise(report),
+        report.place,
+        report.dir
+    )];
     if let Some(step) = &report.undo_step {
         out.push(format!("Studio changes are one undo step, \"{step}\"."));
     }
@@ -82,22 +87,44 @@ fn render(report: &SyncReport, heading: &str) -> String {
     if !report.conflicts.is_empty() {
         out.push(String::new());
         out.push("Conflicts (nothing was written for these):".into());
-        out.extend(report.conflicts.iter().take(LINE_LIMIT).map(|c| format!("  {}: {}", c.file, c.reason)));
+        out.extend(
+            report
+                .conflicts
+                .iter()
+                .take(LINE_LIMIT)
+                .map(|c| format!("  {}: {}", c.file, c.reason)),
+        );
         out.push("Settle them by editing one side to match the other, or rerun with prefer: \"studio\" or \"disk\" to let one side win.".into());
     }
     if !report.held.is_empty() {
         out.push(String::new());
-        out.push(format!("Held back by the direction ({}):", report.held.len()));
+        out.push(format!(
+            "Held back by the direction ({}):",
+            report.held.len()
+        ));
         out.extend(report.held.iter().take(20).map(|h| format!("  {h}")));
     }
     if !report.failures.is_empty() {
         out.push(String::new());
         out.push("Failed:".into());
-        out.extend(report.failures.iter().take(LINE_LIMIT).map(|(f, r)| format!("  {f}: {r}")));
+        out.extend(
+            report
+                .failures
+                .iter()
+                .take(LINE_LIMIT)
+                .map(|(f, r)| format!("  {f}: {r}")),
+        );
     }
     if !report.builds.is_empty() {
         out.push(String::new());
-        out.push(if report.dry_run { "Build files that would rebuild:" } else { "Rebuilt from build files:" }.into());
+        out.push(
+            if report.dry_run {
+                "Build files that would rebuild:"
+            } else {
+                "Rebuilt from build files:"
+            }
+            .into(),
+        );
         out.extend(report.builds.iter().map(|b| format!("  {b}")));
     }
     if let Some(check) = &report.check {
@@ -106,7 +133,10 @@ fn render(report: &SyncReport, heading: &str) -> String {
     }
     if !report.file_synced.is_empty() {
         out.push(String::new());
-        out.push(format!("{} script(s) left alone: Studio's own Script Sync already binds them to files.", report.file_synced.len()));
+        out.push(format!(
+            "{} script(s) left alone: Studio's own Script Sync already binds them to files.",
+            report.file_synced.len()
+        ));
     }
     out.join("\n")
 }
@@ -137,7 +167,14 @@ async fn run(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
     let bridge = &ctx.bridge;
     match a.op {
         Op::Status => {
-            let report = sync::run_sync(bridge, &SyncOptions { dry_run: true, ..base }).await?;
+            let report = sync::run_sync(
+                bridge,
+                &SyncOptions {
+                    dry_run: true,
+                    ..base
+                },
+            )
+            .await?;
             let mut lines = vec![render(&report, "Would sync")];
             if let Some(w) = sync::watch_state(&dir) {
                 let mut line = format!(
@@ -169,16 +206,27 @@ async fn run(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
         Op::Watch => {
             let (state, first, already) = sync::start_watch(bridge, base).await?;
             if already {
-                return Ok(text(format!("Already watching {}. op=\"status\" shows how it is going.", state.dir)));
+                return Ok(text(format!(
+                    "Already watching {}. op=\"status\" shows how it is going.",
+                    state.dir
+                )));
             }
-            let head = if first.lines.is_empty() && first.conflicts.is_empty() { "Already in step.".to_string() } else { render(&first, "First sync") };
+            let head = if first.lines.is_empty() && first.conflicts.is_empty() {
+                "Already in step.".to_string()
+            } else {
+                render(&first, "First sync")
+            };
             Ok(text(format!(
                 "{head}\n\nWatching {}: file edits reach Studio within a second, Studio edits reach the files. Conflicts are left alone and listed by op=\"status\". Stop with op=\"stop\".",
                 state.dir
             )))
         }
         Op::Stop => Ok(text(match sync::stop_watch(bridge, &dir) {
-            Some(state) => format!("Stopped watching {} after {} run(s).", dir.display(), state.cycles),
+            Some(state) => format!(
+                "Stopped watching {} after {} run(s).",
+                dir.display(),
+                state.cycles
+            ),
             None => format!("Nothing was watching {}.", dir.display()),
         })),
         Op::Export => {
@@ -196,22 +244,45 @@ async fn run(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
                     // Scripts are synced as files, not written into the build file.
                     row.insert("scriptsLeftAsFiles".into(), e.scripts);
                     if !e.skipped.is_empty() {
-                        row.insert("propertiesNotExported".into(), Value::Array(e.skipped.into_iter().take(30).collect()));
+                        row.insert(
+                            "propertiesNotExported".into(),
+                            Value::Array(e.skipped.into_iter().take(30).collect()),
+                        );
                     }
                     Value::Object(row)
                 })
                 .collect();
-            Ok(json(&Value::Array(rows), Some("Edit the file, then sync op=\"build\" (or any push) rebuilds the tree in one undo step.")))
+            Ok(json(
+                &Value::Array(rows),
+                Some(
+                    "Edit the file, then sync op=\"build\" (or any push) rebuilds the tree in one undo step.",
+                ),
+            ))
         }
         Op::Check => {
-            let result = sync::run_check(bridge, a.studio_id.as_deref(), &dir, a.files.as_deref(), base.check).await?;
+            let result = sync::run_check(
+                bridge,
+                a.studio_id.as_deref(),
+                &dir,
+                a.files.as_deref(),
+                base.check,
+            )
+            .await?;
             Ok(text(match result {
                 Some(r) => sync::check::render(&r, 200).join("\n"),
                 None => format!("No script files under {}.", dir.display()),
             }))
         }
         Op::Build => {
-            let report = sync::run_build(bridge, &SyncOptions { direction: Direction::Push, ..base }, a.files.clone()).await?;
+            let report = sync::run_build(
+                bridge,
+                &SyncOptions {
+                    direction: Direction::Push,
+                    ..base
+                },
+                a.files.clone(),
+            )
+            .await?;
             Ok(text(render(&report, "Built")))
         }
     }
@@ -220,31 +291,7 @@ async fn run(ctx: Arc<Ctx>, a: Args) -> Result<ToolResult> {
 pub fn tools() -> Vec<Tool> {
     vec![define(
         spec("sync", "Sync scripts with files on disk"),
-        "Mirrors the place's scripts into a folder on disk, so you can work on code with your own file tools -- read a \
-         window, search, edit in place, diff -- and then send it back to Studio in one call. Studio stays where the game \
-         runs: use playtest, screenshot, console and input to check the result.\n\n\
-         Layout mirrors the instance tree, Rojo-style: `ServerScriptService/Main.server.luau` is a Script, \
-         `.client.luau` a LocalScript, `.luau` a ModuleScript, and a script with scripts inside is a folder holding \
-         `init.server.luau` (or `init.client.luau`, `init.luau`). New files become new scripts, and a file moved or \
-         renamed moves the script itself, keeping its identity.\n\n\
-         Ops: `status` shows what would change without changing anything. `sync` goes both ways, `pull` only Studio -> \
-         disk, `push` only disk -> Studio. `watch` keeps them in step until `stop`: edit files and Studio follows within \
-         a second, and edits in Studio land on disk.\n\n\
-         Nothing is overwritten blind. The last sync is remembered per file, so a file changed on both sides is a \
-         conflict, reported and left alone -- settle it, or pass `prefer`. Deleting a file deletes the script (one \
-         Ctrl+Z in Studio); a script deleted in Studio moves its file to `.rbx-sync/trash`. Nothing is deleted on a \
-         first sync.\n\n\
-         UI and other instance trees: `export` writes one as a build file (e.g. `StarterGui/Shop.build.json`, the same \
-         fields `create` takes, only non-default properties). Edit it, then `build` -- or any sync -- rebuilds the tree \
-         in one undo step, keeping the scripts inside it. Build files are two-way too: a tree edited in Studio is \
-         written back to its file, and edits on both sides are a conflict rather than one silently undoing the other.\n\n\
-         Conflicts leave Studio's version in `.rbx-sync/conflicts/`. Merge into the file (or fix Studio) and sync again: \
-         whichever side changed since the conflict wins. While `watch` runs, new conflicts and errors are appended to \
-         your next tool reply.\n\n\
-         Luau check: scripts headed for Studio are checked with luau-lsp against Roblox's types and the folder's \
-         sourcemap. A file with a syntax error is held back (listed under Failed); type errors and lints are reported \
-         with file:line:col. `watch` pushes first and appends the check's findings to your next reply. `check` runs \
-         it over the folder without syncing.",
+        include_str!("descriptions/sync.md"),
         run,
     )]
 }

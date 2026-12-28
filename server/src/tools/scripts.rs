@@ -3,7 +3,10 @@
 use super::{arr_of, call, d, str_of, u64_of};
 use crate::cloud::{self, Target, live};
 use crate::errors::{Result, ToolError};
-use crate::format::{CHARACTER_LIMIT, PageMeta, ToolResult, body, clip_chars, decode_cursor, encode_cursor, error_text, json, table, text};
+use crate::format::{
+    CHARACTER_LIMIT, PageMeta, ToolResult, body, clip_chars, decode_cursor, encode_cursor,
+    error_text, json, table, text,
+};
 use crate::tool::{Ctx, Tool, define, spec};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -113,7 +116,7 @@ struct EditSpec {
     /// Complete new source for the script, replacing everything.
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<String>,
-    /// The `rev` value script_read printed for this file. Pass it and the edit is refused if the script changed since you read it, instead of being applied to source you have not seen. Required for line-range and `source` edits.
+    /// The `rev` script_read printed for this file: the edit is refused if the script changed since. Required for line-range and `source` edits.
     #[serde(skip_serializing_if = "Option::is_none")]
     revision: Option<String>,
 }
@@ -237,10 +240,18 @@ struct CreateArgs {
 
 /// Line-range and whole-source edits must say which version they were written against.
 fn require_blind_revisions(edits: &[EditSpec]) -> Result<()> {
-    let pinned: HashSet<&str> = edits.iter().filter(|e| e.revision.is_some()).map(|e| e.path.as_str()).collect();
+    let pinned: HashSet<&str> = edits
+        .iter()
+        .filter(|e| e.revision.is_some())
+        .map(|e| e.path.as_str())
+        .collect();
     let mut blind: Vec<&str> = Vec::new();
     for e in edits {
-        if e.find.is_none() && (e.start_line.is_some() || e.source.is_some()) && !pinned.contains(e.path.as_str()) && !blind.contains(&e.path.as_str()) {
+        if e.find.is_none()
+            && (e.start_line.is_some() || e.source.is_some())
+            && !pinned.contains(e.path.as_str())
+            && !blind.contains(&e.path.as_str())
+        {
             blind.push(&e.path);
         }
     }
@@ -249,7 +260,10 @@ fn require_blind_revisions(edits: &[EditSpec]) -> Result<()> {
     }
     Err(ToolError::hint(
         "NEEDS_REVISION",
-        format!("Line-range and whole-source edits need the script's `rev`: {}.", blind.join(", ")),
+        format!(
+            "Line-range and whole-source edits need the script's `rev`: {}.",
+            blind.join(", ")
+        ),
         "Pass the `rev` that `script_read` (or the previous `script_edit`) printed as `revision`, or use find/replace, which needs none.",
     ))
 }
@@ -292,16 +306,26 @@ fn clip_listing(blocks: &[String], items: &[Value], failures: Option<&str>) -> S
         let kept = kept.rfind('\n').map(|cut| &block[..cut]).unwrap_or("");
         let item = items.get(index);
         let last_line = kept.rsplit('\n').next().and_then(|line| {
-            let digits: String = line.trim_start().chars().take_while(char::is_ascii_digit).collect();
+            let digits: String = line
+                .trim_start()
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
             (line.contains('│') && !digits.is_empty()).then_some(digits)
         });
         let untouched = blocks.len() - index - 1;
-        let rest = if untouched > 0 { format!(" {untouched} more script(s) after it were not shown.") } else { String::new() };
+        let rest = if untouched > 0 {
+            format!(" {untouched} more script(s) after it were not shown.")
+        } else {
+            String::new()
+        };
         if !kept.is_empty() {
             shown.push_str(sep);
             shown.push_str(kept);
         }
-        let path = item.and_then(|i| str_of(i, "path")).unwrap_or("The next script");
+        let path = item
+            .and_then(|i| str_of(i, "path"))
+            .unwrap_or("The next script");
         let next = match (item, last_line) {
             (Some(item), Some(last)) => {
                 let n: u64 = last.parse().unwrap_or(0);
@@ -309,7 +333,10 @@ fn clip_listing(blocks: &[String], items: &[Value], failures: Option<&str>) -> S
                     "{path} stops at line {last} of {}. Continue with {{ path: \"{path}\", startLine: {}{} }}.",
                     u64_of(item, "lineCount"),
                     n + 1,
-                    item.get("endLine").and_then(Value::as_u64).map(|e| format!(", endLine: {e}")).unwrap_or_default()
+                    item.get("endLine")
+                        .and_then(Value::as_u64)
+                        .map(|e| format!(", endLine: {e}"))
+                        .unwrap_or_default()
                 )
             }
             _ => format!("{path} was not shown."),
@@ -355,11 +382,10 @@ fn render_matches(matches: &[Value], tag_needles: bool) -> String {
         if m.get("truncated") == Some(&Value::Bool(true)) {
             rendered.push_str("  [line cut; read it with script_read]");
         }
-        if tag_needles
-            && let Some(needles) = m.get("needles").and_then(Value::as_array) {
-                let ids: Vec<String> = needles.iter().map(|n| n.to_string()).collect();
-                rendered.push_str(&format!("  [patterns {}]", ids.join(",")));
-            }
+        if tag_needles && let Some(needles) = m.get("needles").and_then(Value::as_array) {
+            let ids: Vec<String> = needles.iter().map(|n| n.to_string()).collect();
+            rendered.push_str(&format!("  [patterns {}]", ids.join(",")));
+        }
         group.lines.insert(line, rendered);
         for (i, l) in arr_of(m, "after").iter().enumerate() {
             let n = line + i as i64 + 1;
@@ -373,7 +399,11 @@ fn render_matches(matches: &[Value], tag_needles: bool) -> String {
         .map(|path| {
             let g = &groups[path];
             let mut out = vec![g.header.clone()];
-            out.extend(g.lines.iter().map(|(n, l)| format!("{n}{} {l}", if g.hits.contains(n) { ":" } else { "-" })));
+            out.extend(
+                g.lines
+                    .iter()
+                    .map(|(n, l)| format!("{n}{} {l}", if g.hits.contains(n) { ":" } else { "-" })),
+            );
             out.join("\n")
         })
         .collect::<Vec<_>>()
@@ -386,34 +416,69 @@ struct LiveTarget {
     place: String,
 }
 
-async fn live_target(ctx: &Arc<Ctx>, universe: Option<&str>, place: Option<&str>, studio: Option<&str>) -> Result<LiveTarget> {
+async fn live_target(
+    ctx: &Arc<Ctx>,
+    universe: Option<&str>,
+    place: Option<&str>,
+    studio: Option<&str>,
+) -> Result<LiveTarget> {
     let credentials = cloud::require_credentials().await?;
     let u = cloud::require_universe(universe).await?;
     let p = cloud::require_place(place).await?;
     cloud::assert_targets_open_place(
         &ctx.bridge,
-        Target { universe_id: Some(&u), place_id: Some(&p), explicit: universe.is_some() || place.is_some(), studio_id: studio },
+        Target {
+            universe_id: Some(&u),
+            place_id: Some(&p),
+            explicit: universe.is_some() || place.is_some(),
+            studio_id: studio,
+        },
     )
     .await?;
-    Ok(LiveTarget { credentials, universe: u, place: p })
+    Ok(LiveTarget {
+        credentials,
+        universe: u,
+        place: p,
+    })
 }
 
 async fn script_read(ctx: Arc<Ctx>, a: ReadArgs) -> Result<ToolResult> {
     let studio = a.studio_id.as_deref();
     if a.target == Where::Live {
-        let t = live_target(&ctx, a.universe_id.as_deref(), a.place_id.as_deref(), studio).await?;
-        let at = live::Place { universe: &t.universe, place: &t.place };
+        let t = live_target(
+            &ctx,
+            a.universe_id.as_deref(),
+            a.place_id.as_deref(),
+            studio,
+        )
+        .await?;
+        let at = live::Place {
+            universe: &t.universe,
+            place: &t.place,
+        };
         let wanted = a.paths.first().map(ReadPath::path).unwrap_or("");
         if a.list == Some(true) {
-            let id = if wanted.is_empty() { "root".to_string() } else { live::resolve_path(&t.credentials, &at, wanted).await?.id };
+            let id = if wanted.is_empty() {
+                "root".to_string()
+            } else {
+                live::resolve_path(&t.credentials, &at, wanted).await?.id
+            };
             let kids = live::children(&t.credentials, &at, &id, 100, None).await?;
             if kids.items.is_empty() {
                 return Ok(text(format!(
                     "Nothing under {} that the Instance API can see. It only reports Folders and scripts.",
-                    if wanted.is_empty() { "the root" } else { wanted }
+                    if wanted.is_empty() {
+                        "the root"
+                    } else {
+                        wanted
+                    }
                 )));
             }
-            let listed = table(&["name", "className", "hasChildren"], &kids.items, PageMeta::default());
+            let listed = table(
+                &["name", "className", "hasChildren"],
+                &kids.items,
+                PageMeta::default(),
+            );
             return Ok(match kids.next_page_token {
                 None => listed,
                 Some(_) => text(format!(
@@ -430,19 +495,47 @@ async fn script_read(ctx: Arc<Ctx>, a: ReadArgs) -> Result<ToolResult> {
         let read = live::instance(&t.credentials, &at, &resolved.id).await?;
         let class = str_of(&read, "className").unwrap_or("Instance");
         return Ok(match str_of(&read, "source") {
-            Some(source) => body(source, &format!("{wanted} ({class}, published place, rev {})", live::revision(source))),
-            None => text(format!("{wanted} is a {class}, which holds no source. Use `list: true` to see what is inside it.")),
+            Some(source) => body(
+                source,
+                &format!(
+                    "{wanted} ({class}, published place, rev {})",
+                    live::revision(source)
+                ),
+            ),
+            None => text(format!(
+                "{wanted} is a {class}, which holds no source. Use `list: true` to see what is inside it."
+            )),
         });
     }
 
     if a.op == ReadOp::Open {
-        let Some(first) = a.paths.first() else { return Ok(error_text("open needs a path.")) };
-        let opened = call(&ctx, "script.open", json!({ "path": first.path(), "line": a.line }), studio, None).await?;
+        let Some(first) = a.paths.first() else {
+            return Ok(error_text("open needs a path."));
+        };
+        let opened = call(
+            &ctx,
+            "script.open",
+            json!({ "path": first.path(), "line": a.line }),
+            studio,
+            None,
+        )
+        .await?;
         return Ok(text(format!(
             "Opened {} in Studio{}{}",
             str_of(&opened, "path").unwrap_or(first.path()),
-            opened.get("line").and_then(Value::as_u64).map(|l| format!(" at line {l}.")).unwrap_or_else(|| ".".into()),
-            if a.paths.len() > 1 { format!(" ({} other path(s) ignored — open takes one.)", a.paths.len() - 1) } else { String::new() }
+            opened
+                .get("line")
+                .and_then(Value::as_u64)
+                .map(|l| format!(" at line {l}."))
+                .unwrap_or_else(|| ".".into()),
+            if a.paths.len() > 1 {
+                format!(
+                    " ({} other path(s) ignored — open takes one.)",
+                    a.paths.len() - 1
+                )
+            } else {
+                String::new()
+            }
         )));
     }
 
@@ -499,8 +592,15 @@ async fn script_read(ctx: Arc<Ctx>, a: ReadArgs) -> Result<ToolResult> {
         .collect();
     let failures = arr_of(&response, "failures");
     let failures = (!failures.is_empty()).then(|| {
-        let list: Vec<String> = failures.iter().map(|f| format!("  - {}", f.as_str().unwrap_or(&f.to_string()))).collect();
-        format!("Could not read {} path(s):\n{}", failures.len(), list.join("\n"))
+        let list: Vec<String> = failures
+            .iter()
+            .map(|f| format!("  - {}", f.as_str().unwrap_or(&f.to_string())))
+            .collect();
+        format!(
+            "Could not read {} path(s):\n{}",
+            failures.len(),
+            list.join("\n")
+        )
     });
     if blocks.is_empty() {
         return Ok(text(failures.unwrap_or_else(|| "No scripts read.".into())));
@@ -511,8 +611,13 @@ async fn script_read(ctx: Arc<Ctx>, a: ReadArgs) -> Result<ToolResult> {
 async fn script_edit(ctx: Arc<Ctx>, a: EditArgs) -> Result<ToolResult> {
     let studio = a.studio_id.as_deref();
     if a.target == Where::Live {
-        let (Some(path), Some(source)) = (a.path.as_deref().filter(|p| !p.is_empty()), a.source.as_deref()) else {
-            return Err(ToolError::bad_params("live edit needs `path` and `source`."));
+        let (Some(path), Some(source)) = (
+            a.path.as_deref().filter(|p| !p.is_empty()),
+            a.source.as_deref(),
+        ) else {
+            return Err(ToolError::bad_params(
+                "live edit needs `path` and `source`.",
+            ));
         };
         if a.confirm != Some(true) {
             return Err(ToolError::hint(
@@ -528,29 +633,80 @@ async fn script_edit(ctx: Arc<Ctx>, a: EditArgs) -> Result<ToolResult> {
                 "Read it with `script_read target=\"live\"` and pass the printed `rev` as `revision`.",
             ));
         };
-        let t = live_target(&ctx, a.universe_id.as_deref(), a.place_id.as_deref(), studio).await?;
-        let at = live::Place { universe: &t.universe, place: &t.place };
+        let t = live_target(
+            &ctx,
+            a.universe_id.as_deref(),
+            a.place_id.as_deref(),
+            studio,
+        )
+        .await?;
+        let at = live::Place {
+            universe: &t.universe,
+            place: &t.place,
+        };
         let resolved = live::resolve_path(&t.credentials, &at, path).await?;
-        if !matches!(resolved.class_name.as_str(), "Script" | "LocalScript" | "ModuleScript") {
-            return Err(ToolError::new("WRONG_KIND", format!("{path} is a {}, which has no source to write.", resolved.class_name)));
+        if !matches!(
+            resolved.class_name.as_str(),
+            "Script" | "LocalScript" | "ModuleScript"
+        ) {
+            return Err(ToolError::new(
+                "WRONG_KIND",
+                format!(
+                    "{path} is a {}, which has no source to write.",
+                    resolved.class_name
+                ),
+            ));
         }
-        let written = live::script_write(&t.credentials, &at, &resolved.id, &resolved.class_name, source, Some(revision)).await?;
+        let written = live::script_write(
+            &t.credentials,
+            &at,
+            &resolved.id,
+            &resolved.class_name,
+            source,
+            Some(revision),
+        )
+        .await?;
         return Ok(json(&written, None));
     }
     let edits = a.edits.unwrap_or_default();
     if edits.is_empty() {
-        return Err(ToolError::bad_params("script_edit needs at least one entry in `edits`."));
+        return Err(ToolError::bad_params(
+            "script_edit needs at least one entry in `edits`.",
+        ));
     }
     require_blind_revisions(&edits)?;
-    let response = call(&ctx, "script.edit", json!({ "edits": edits }), studio, Some(30_000.0)).await?;
-    Ok(table(&["path", "className", "edits", "lineCount", "lineDelta", "rev"], arr_of(&response, "items"), PageMeta::default()))
+    let response = call(
+        &ctx,
+        "script.edit",
+        json!({ "edits": edits }),
+        studio,
+        Some(30_000.0),
+    )
+    .await?;
+    Ok(table(
+        &[
+            "path",
+            "className",
+            "edits",
+            "lineCount",
+            "lineDelta",
+            "rev",
+        ],
+        arr_of(&response, "items"),
+        PageMeta::default(),
+    ))
 }
 
 async fn script_grep(ctx: Arc<Ctx>, a: GrepArgs) -> Result<ToolResult> {
     if a.pattern.is_some() == a.patterns.is_some() {
-        return Err(ToolError::bad_params("Pass either `pattern` or `patterns`, not both and not neither."));
+        return Err(ToolError::bad_params(
+            "Pass either `pattern` or `patterns`, not both and not neither.",
+        ));
     }
-    let needles: Vec<String> = a.patterns.clone().unwrap_or_else(|| vec![a.pattern.clone().unwrap_or_default()]);
+    let needles: Vec<String> = a
+        .patterns
+        .clone()
+        .unwrap_or_else(|| vec![a.pattern.clone().unwrap_or_default()]);
     let offset = decode_cursor(a.cursor.as_deref())?;
     let response = call(
         &ctx,
@@ -574,7 +730,10 @@ async fn script_grep(ctx: Arc<Ctx>, a: GrepArgs) -> Result<ToolResult> {
             .enumerate()
             .map(|(i, p)| json!({ "pattern": p, "lines": counts.get(i).and_then(Value::as_u64).unwrap_or(0) }))
             .collect();
-        return Ok(json(&json!({ "searched": searched, "matchedFiles": u64_of(&response, "matchedFiles"), "counts": rows }), None));
+        return Ok(json(
+            &json!({ "searched": searched, "matchedFiles": u64_of(&response, "matchedFiles"), "counts": rows }),
+            None,
+        ));
     }
     if total == 0 {
         if searched == 0 {
@@ -601,7 +760,12 @@ async fn script_grep(ctx: Arc<Ctx>, a: GrepArgs) -> Result<ToolResult> {
         return Ok(table(
             &["path", "className", "revision", "matches"],
             items,
-            PageMeta { offset: Some(offset), total: Some(total), more: Some(format!("searched {searched} scripts")), ..Default::default() },
+            PageMeta {
+                offset: Some(offset),
+                total: Some(total),
+                more: Some(format!("searched {searched} scripts")),
+                ..Default::default()
+            },
         ));
     }
     // Clipped by whole matches, so the cursor resumes at the first one not shown.
@@ -622,30 +786,63 @@ async fn script_grep(ctx: Arc<Ctx>, a: GrepArgs) -> Result<ToolResult> {
         shown = low;
         listing = render_matches(&items[..shown], tag);
         if listing.len() > budget {
-            listing = format!("{} [cut; read the script with script_read]", clip_chars(&listing, budget - 60));
+            listing = format!(
+                "{} [cut; read the script with script_read]",
+                clip_chars(&listing, budget - 60)
+            );
         }
     }
     let next = offset + shown as u64;
     let trailer = if next < total {
-        format!("[showing {shown} of {total} matches, searched {searched} scripts — call again with cursor: \"{}\"]", encode_cursor(next))
+        format!(
+            "[showing {shown} of {total} matches, searched {searched} scripts — call again with cursor: \"{}\"]",
+            encode_cursor(next)
+        )
     } else {
-        format!("[{total} match{}, searched {searched} scripts]", if total == 1 { "" } else { "es" })
+        format!(
+            "[{total} match{}, searched {searched} scripts]",
+            if total == 1 { "" } else { "es" }
+        )
     };
     Ok(text(format!("{listing}\n\n{trailer}")))
 }
 
 async fn script_create(ctx: Arc<Ctx>, a: CreateArgs) -> Result<ToolResult> {
-    let response = call(&ctx, "script.create", json!({ "scripts": a.scripts }), a.studio_id.as_deref(), Some(60_000.0)).await?;
+    let response = call(
+        &ctx,
+        "script.create",
+        json!({ "scripts": a.scripts }),
+        a.studio_id.as_deref(),
+        Some(60_000.0),
+    )
+    .await?;
     let more = match str_of(&response, "undoStep") {
-        Some(step) => format!("undoable as one step, \"{step}\" — Ctrl+Z with focus outside the script editor"),
-        None => "Studio would not open an undo recording, so this is not undoable as a single step".into(),
+        Some(step) => format!(
+            "undoable as one step, \"{step}\" — Ctrl+Z with focus outside the script editor"
+        ),
+        None => "Studio would not open an undo recording, so this is not undoable as a single step"
+            .into(),
     };
-    let listing = table(&["path", "className", "rev"], arr_of(&response, "items"), PageMeta { more: Some(more), ..Default::default() });
-    let warnings: Vec<&str> = arr_of(&response, "warnings").iter().filter_map(Value::as_str).collect();
+    let listing = table(
+        &["path", "className", "rev"],
+        arr_of(&response, "items"),
+        PageMeta {
+            more: Some(more),
+            ..Default::default()
+        },
+    );
+    let warnings: Vec<&str> = arr_of(&response, "warnings")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
     if warnings.is_empty() {
         return Ok(listing);
     }
-    Ok(text(format!("{}\n\nWARNING: {}", listing.text_of(), warnings.join("\n\n"))))
+    Ok(text(format!(
+        "{}\n\nWARNING: {}",
+        listing.text_of(),
+        warnings.join("\n\n")
+    )))
 }
 
 pub fn tools() -> Vec<Tool> {
@@ -653,85 +850,22 @@ pub fn tools() -> Vec<Tool> {
         define(
             // `open` moves the user's editor but changes nothing in the place.
             spec("script_read", "Read scripts").destructive(false),
-            "Reads Luau source from one or more scripts, with line numbers that `script_edit` accepts back verbatim.\n\n\
-             Source comes from the Studio script editor's live buffer, so anything the user has typed but not yet \
-             saved is included. Reading the saved property instead would hand you stale code and you would 'fix' the \
-             change they just made.\n\n\
-             Pass every script you need in one call, including when you want a different part of each: an entry may \
-             be a bare path for the whole file, or `{path, startLine, endLine}` for a window into that one script. The \
-             top-level `startLine`/`endLine` are the default for entries that do not carry their own.\n\n\
-             A script bound to a file on disk is flagged in the result. Editing one of those is a race: whatever writes \
-             the file wins, and your change disappears the next time it does, with nothing anywhere reporting a failure.\n\n\
-             `open` puts a script on the user's screen at a line, instead of telling them where to look. Ask for it \
-             when you are pointing at something they should see; it is not automatic, and reading twenty scripts does \
-             not rearrange their editor.\n\n\
-             `target=\"live\"` reads the code of the PUBLISHED place instead, with no Studio involved — which is how you \
-             check what is actually deployed rather than what is on someone's machine. Two limits are real and worth \
-             knowing before you reach for it: Roblox's Instance API can only see Folders and scripts, so a path through \
-             a Model or a Part cannot be walked at all; and it addresses things by GUID with no search, so each segment \
-             of the path costs a round trip. Expect seconds. `list: true` shows what is under a path instead of reading \
-             it, which is how you find your way down.",
+            include_str!("descriptions/script_read.md"),
             script_read,
         ),
         define(
             spec("script_edit", "Edit scripts").destructive(true),
-            "Edits Luau source through the Studio script editor. This is the tool to use for any change to existing code.\n\n\
-             Every edit in one call is all-or-nothing: the whole batch is resolved against current source before \
-             anything is written, so if one edit cannot be applied nothing is. Batch related changes together, even \
-             across different scripts.\n\n\
-             Each edit picks exactly one mode:\n  find/replace — literal text, not a pattern. Preferred: it survives line \
-             numbers shifting. Fails if the text is not unique, unless you set `replaceAll`, so include enough \
-             surrounding lines to pin it down.\n  startLine/endLine + replacement — for line ranges from `script_read`. \
-             Numbers refer to the file as you read it; several line edits to one script are applied bottom-up so they \
-             do not shift each other.\n  source — replaces the whole script. Only for small files or a rewrite; it \
-             discards anything the user changed since you read it.\n\n\
-             Pass `revision` on every edit. `script_read` prints it as `rev` beside each file, and sending it back makes \
-             the write conditional: if the script changed since you read it the batch is refused with STALE_SCRIPT and \
-             nothing is written. Line-range and `source` edits REQUIRE it (NEEDS_REVISION otherwise), because they \
-             cannot notice a change: a line range lands on whatever moved into those lines, and `source` discards the \
-             other side's work. Another agent editing the same place, or the user typing in the editor, is enough. \
-             find/replace works without it.\n\n\
-             Writes go through `ScriptEditorService:UpdateSourceAsync`, so an open editor tab updates in place and \
-             unsaved work is preserved. Undo for source changes is the script editor's own, per script — Ctrl+Z in a \
-             script tab reverts that script, not the whole batch.\n\n\
-             `target=\"live\"` edits the PUBLISHED place instead. It takes ONE edit, it replaces the whole `source` \
-             rather than finding and replacing, and there is no undo of any kind — so read the script with \
-             `script_read target=\"live\"` first and send back the whole thing, with its `rev` as `revision` so the \
-             write is refused if someone published in between. Needs `confirm: true`.\n\n\
-             It changes the SAVED place, not running servers: people already playing keep the old code until their \
-             server empties. Follow it with `universe op=\"restart\"` to roll them over.",
+            include_str!("descriptions/script_edit.md"),
             script_edit,
         ),
         define(
             spec("script_grep", "Search script source").read_only(),
-            "Searches inside Luau source across the place and returns matching lines with their paths and line numbers.\n\n\
-             Use this to find where something is defined or used before editing it — it is far cheaper than reading \
-             whole scripts to look for one call.\n\n\
-             Patterns are Lua patterns, which are not regular expressions: `%` escapes instead of backslash, there is \
-             no alternation, and `-` means a lazy quantifier. Set `literal` to search for text exactly as written, \
-             which is usually what you want for identifiers.\n\n\
-             To look for several identifiers, pass them together as `patterns` (literal, up to 16): one pass over the \
-             place instead of one per name, and each line says which of them it matched. `mode=\"files\"` lists \
-             matching scripts only; `mode=\"counts\"` gives matching-line counts per pattern.\n\n\
-             Results are grouped by script with its `rev`, which `script_edit` accepts as `revision`. Matches come from \
-             the script editor's live buffer, so unsaved edits are searched too.",
+            include_str!("descriptions/script_grep.md"),
             script_grep,
         ),
         define(
             spec("script_create", "Create scripts"),
-            "Creates Script, LocalScript or ModuleScript instances with their source.\n\n\
-             Batch related scripts into one call: they are created inside one ChangeHistoryService recording, so the \
-             user can drop a whole generated system in a single undo. The response says whether that recording was \
-             actually opened — Studio refuses while another one is in progress.\n\n\
-             Prefer `Script` with `runContext: \"Client\"` over `LocalScript` in new work — a Script with an explicit \
-             RunContext runs wherever you parent it, while LocalScript only runs under a player's character, backpack \
-             or PlayerGui.\n\n\
-             The exception is the starter containers — `StarterGui`, `StarterPack`, `StarterPlayerScripts`, \
-             `StarterCharacterScripts`. They are COPIED into each player, so a Script with a non-Legacy RunContext \
-             there runs once where it sits and again in every copy, while a Legacy one does not run at all. Use \
-             `LocalScript` inside those. Creating one anyway comes back with a warning, because Studio's own warning \
-             about it goes to its Output and never reaches `console`.\n\n\
-             Use `script_edit` to change a script that already exists.",
+            include_str!("descriptions/script_create.md"),
             script_create,
         ),
     ]

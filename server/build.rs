@@ -16,7 +16,10 @@ fn main() {
     };
     let src = root.join("plugin").join("src");
     println!("cargo:rerun-if-changed={}", src.display());
-    println!("cargo:rerun-if-changed={}", root.join("package.json").display());
+    println!(
+        "cargo:rerun-if-changed={}",
+        root.join("package.json").display()
+    );
 
     let version = package_version(&root);
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
@@ -42,14 +45,21 @@ fn main() {
         hash.update(read(path).replace("\r\n", "\n").as_bytes());
         hash.update(b"\n");
     }
-    let stamp: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>()[..12].to_string();
+    let stamp: String = hash
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>()[..12]
+        .to_string();
 
     let tree = build_tree(&src, "StudioMCP", &stamp, &version);
     let mut referent = 0usize;
     let mut doc = String::new();
     doc.push_str("<roblox xmlns:xmime=\"http://www.w3.org/2005/05/xmlmime\"\n");
     doc.push_str("  xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n");
-    doc.push_str("  xsi:noNamespaceSchemaLocation=\"http://www.roblox.com/roblox.xsd\" version=\"4\">\n");
+    doc.push_str(
+        "  xsi:noNamespaceSchemaLocation=\"http://www.roblox.com/roblox.xsd\" version=\"4\">\n",
+    );
     render(&tree, 1, &mut referent, &mut doc);
     doc.push_str("\n</roblox>\n");
 
@@ -91,7 +101,11 @@ fn collect(dir: &Path, root: &Path, into: &mut Vec<(String, PathBuf)>) {
         if path.is_dir() {
             collect(&path, root, into);
         } else if path.extension().is_some_and(|e| e == "luau") {
-            let rel = path.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
             into.push((rel, path));
         }
     }
@@ -105,8 +119,16 @@ struct Node {
 }
 
 fn build_tree(dir: &Path, name: &str, stamp: &str, version: &str) -> Node {
-    let mut node = Node { name: name.into(), class: "Folder", source: None, children: vec![] };
-    let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
+    let mut node = Node {
+        name: name.into(),
+        class: "Folder",
+        source: None,
+        children: vec![],
+    };
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
     entries.sort_by_key(|p| {
         let n = p.file_name().unwrap().to_string_lossy().to_string();
         (n.to_lowercase(), n)
@@ -122,7 +144,10 @@ fn build_tree(dir: &Path, name: &str, stamp: &str, version: &str) -> Node {
         }
         let mut source = read(&path);
         if file == "Config.luau" {
-            source = source.replace("Config.BUILD_ID = \"dev\"", &format!("Config.BUILD_ID = \"{stamp}\""));
+            source = source.replace(
+                "Config.BUILD_ID = \"dev\"",
+                &format!("Config.BUILD_ID = \"{stamp}\""),
+            );
             if let Some(start) = source.find("Config.PLUGIN_VERSION = \"") {
                 let value_start = start + "Config.PLUGIN_VERSION = \"".len();
                 if let Some(len) = source[value_start..].find('"') {
@@ -151,16 +176,26 @@ fn build_tree(dir: &Path, name: &str, stamp: &str, version: &str) -> Node {
 }
 
 fn escape(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn render(node: &Node, depth: usize, referent: &mut usize, out: &mut String) {
     let pad = "  ".repeat(depth);
     let id = *referent;
     *referent += 1;
-    out.push_str(&format!("{pad}<Item class=\"{}\" referent=\"RBX{id}\">\n", node.class));
+    out.push_str(&format!(
+        "{pad}<Item class=\"{}\" referent=\"RBX{id}\">\n",
+        node.class
+    ));
     out.push_str(&format!("{pad}  <Properties>\n"));
-    out.push_str(&format!("{pad}    <string name=\"Name\">{}</string>\n", escape(&node.name)));
+    out.push_str(&format!(
+        "{pad}    <string name=\"Name\">{}</string>\n",
+        escape(&node.name)
+    ));
     if let Some(source) = &node.source {
         out.push_str(&format!(
             "{pad}    <ProtectedString name=\"Source\"><![CDATA[{}]]></ProtectedString>\n",

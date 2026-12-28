@@ -119,7 +119,12 @@ async fn terrain(ctx: Arc<Ctx>, a: TerrainArgs) -> Result<ToolResult> {
         TerrainOp::Stats => {
             let r = call(&ctx, "terrain.stats", json!({}), studio, timeout).await?;
             let empty = r.get("cells").and_then(Value::as_f64) == Some(0.0);
-            Ok(json(&r, empty.then_some("This place has no terrain yet. `fill` a block of Grass to start one.")))
+            Ok(json(
+                &r,
+                empty.then_some(
+                    "This place has no terrain yet. `fill` a block of Grass to start one.",
+                ),
+            ))
         }
         TerrainOp::Fill => {
             let Some(shapes) = a.shapes.filter(|s| !s.is_empty()) else {
@@ -127,17 +132,35 @@ async fn terrain(ctx: Arc<Ctx>, a: TerrainArgs) -> Result<ToolResult> {
                     "fill needs `shapes`, e.g. [{ shape: \"ball\", position: \"0, 10, 0\", radius: 24, material: \"Grass\" }].",
                 ));
             };
-            let r = call(&ctx, "terrain.fill", json!({ "shapes": shapes }), studio, timeout).await?;
+            let r = call(
+                &ctx,
+                "terrain.fill",
+                json!({ "shapes": shapes }),
+                studio,
+                timeout,
+            )
+            .await?;
             Ok(json(
                 &r,
-                Some("Terrain snaps to 4-stud voxels, so take a `screenshot` before building on top of this — the result is blockier than the numbers."),
+                Some(
+                    "Terrain snaps to 4-stud voxels, so take a `screenshot` before building on top of this — the result is blockier than the numbers.",
+                ),
             ))
         }
         TerrainOp::Replace => {
             let (Some(from), Some(to)) = (&a.from, &a.to) else {
-                return Ok(error_text("replace needs `from` and `to`, e.g. from=\"Grass\" to=\"Snow\"."));
+                return Ok(error_text(
+                    "replace needs `from` and `to`, e.g. from=\"Grass\" to=\"Snow\".",
+                ));
             };
-            let r = call(&ctx, "terrain.replace", json!({ "position": a.position, "size": a.size, "from": from, "to": to }), studio, timeout).await?;
+            let r = call(
+                &ctx,
+                "terrain.replace",
+                json!({ "position": a.position, "size": a.size, "from": from, "to": to }),
+                studio,
+                timeout,
+            )
+            .await?;
             Ok(json(&r, None))
         }
         TerrainOp::Materials => {
@@ -148,17 +171,40 @@ async fn terrain(ctx: Arc<Ctx>, a: TerrainArgs) -> Result<ToolResult> {
                 SlotAction::Reset => "reset",
             };
             if action != SlotAction::List && a.slots.as_ref().is_none_or(Vec::is_empty) {
-                return Ok(error_text(format!("materials {name} needs `slots`, e.g. [{{ base: \"Grass\", color: \"#5E8C3A\" }}].")));
+                return Ok(error_text(format!(
+                    "materials {name} needs `slots`, e.g. [{{ base: \"Grass\", color: \"#5E8C3A\" }}]."
+                )));
             }
-            if action == SlotAction::Set && a.slots.as_ref().is_some_and(|s| s.iter().any(|x| x.base.is_none())) {
-                return Ok(error_text("materials set needs a `base` material on every slot."));
+            if action == SlotAction::Set
+                && a.slots
+                    .as_ref()
+                    .is_some_and(|s| s.iter().any(|x| x.base.is_none()))
+            {
+                return Ok(error_text(
+                    "materials set needs a `base` material on every slot.",
+                ));
             }
-            let r = call(&ctx, "terrain.materials", json!({ "action": action, "slots": a.slots }), studio, timeout).await?;
-            let quiet = action == SlotAction::List || str_of(&r, "expandedTerrain") == Some("Enabled");
+            let r = call(
+                &ctx,
+                "terrain.materials",
+                json!({ "action": action, "slots": a.slots }),
+                studio,
+                timeout,
+            )
+            .await?;
+            let quiet =
+                action == SlotAction::List || str_of(&r, "expandedTerrain") == Some("Enabled");
             Ok(json(&r, (!quiet).then_some("Custom slots only render once Workspace.ExpandedTerrain is Enabled and the place is reopened.")))
         }
         TerrainOp::Clear => {
-            let r = call(&ctx, "terrain.clear", json!({ "position": a.position, "size": a.size, "confirm": a.confirm }), studio, timeout).await?;
+            let r = call(
+                &ctx,
+                "terrain.clear",
+                json!({ "position": a.position, "size": a.size, "confirm": a.confirm }),
+                studio,
+                timeout,
+            )
+            .await?;
             Ok(json(&r, None))
         }
     }
@@ -221,8 +267,18 @@ struct GenerateArgs {
 
 async fn generate(ctx: Arc<Ctx>, a: GenerateArgs) -> Result<ToolResult> {
     // Past what the service tolerates: a timeout should mean it gave up, not us.
-    let r = call(&ctx, "generate.model", serde_json::to_value(&a)?, a.studio_id.as_deref(), Some(240_000.0)).await?;
-    let parts: Vec<&str> = arr_of(&r, "parts").iter().filter_map(Value::as_str).collect();
+    let r = call(
+        &ctx,
+        "generate.model",
+        serde_json::to_value(&a)?,
+        a.studio_id.as_deref(),
+        Some(240_000.0),
+    )
+    .await?;
+    let parts: Vec<&str> = arr_of(&r, "parts")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
     let mut lines = vec![
         format!(
             "{}  ({}, {} studs)",
@@ -230,7 +286,11 @@ async fn generate(ctx: Arc<Ctx>, a: GenerateArgs) -> Result<ToolResult> {
             str_of(&r, "schema").unwrap_or(""),
             str_of(&r, "size").unwrap_or("")
         ),
-        if parts.is_empty() { "Parts: none".into() } else { format!("Parts: {}", parts.join(", ")) },
+        if parts.is_empty() {
+            "Parts: none".into()
+        } else {
+            format!("Parts: {}", parts.join(", "))
+        },
     ];
     if r.get("anchored") != Some(&Value::Bool(true)) {
         lines.push("Left unanchored, so physics will move it.".into());
@@ -248,50 +308,12 @@ pub fn tools() -> Vec<Tool> {
     vec![
         define(
             spec("terrain", "Build and edit terrain").destructive(true),
-            "Fills, repaints and clears Roblox terrain — hills, water, caves, roads.\n\n\
-             Terrain is not made of instances, so none of the instance tools reach it: there is nothing to `create`, no \
-             path for `find`, and no property for `modify`. This is the only way to shape it short of writing FillBall \
-             calls by hand through `execute_luau`.\n\n\
-             `fill` takes an ARRAY of solids and applies them as one undo step, which is how terrain is actually built: \
-             a hill is several overlapping balls, a road is a row of blocks. Shapes are `block` (needs `size`), `ball` \
-             (needs `radius`), `cylinder` (needs `radius` and `height`) and `wedge` (needs `size`).\n\n\
-             To CARVE, fill with material `Air`. That is not a special mode — a cave is a ball of Air inside a hill, and \
-             a tunnel is a row of them.\n\n\
-             `replace` swaps one material for another inside a region and leaves the shape alone, which is how you turn \
-             a grass hill to snow without rebuilding it. `clear` empties a region, or everything with confirm=true. \
-             `stats` says whether the place uses terrain at all -- call it first in an unfamiliar place. It cannot say \
-             WHERE the terrain is: Roblox exposes no bounding box for it. Take a `screenshot` to see the shape.\n\n\
-             Positions are the centre of the solid, in studs, as \"x, y, z\". Terrain snaps to a 4-stud voxel grid, so \
-             small features come out blockier than the numbers suggest; nothing thinner than about 4 studs survives.\n\n\
-             `materials` manages the place's custom terrain materials: 64 slots, each a base material plus an optional \
-             MaterialVariant and a tint. `action` list | set | reset. Slot writes are NOT undoable, so each result \
-             reports the slot's `previous` value. Painting with a custom slot is done in the Terrain Editor; Roblox does \
-             not let plugins fill by slot.",
+            include_str!("descriptions/terrain.md"),
             terrain,
         ),
         define(
             spec("generate", "Generate 3D models").destructive(true),
-            "Makes 3D geometry from a text prompt, using Roblox's Cube model.\n\n\
-             THE SCHEMA IS THE IMPORTANT ARGUMENT. It decides how the result is broken up, and it cannot be changed \
-             afterwards without another generation:\n\
-             - `Body1` — one MeshPart. Right for props: a crate, a tree, a lamp.\n\
-             - `Car5` — a body and four wheels, under the fixed names `body`, `front left wheel`, `front right wheel`, \
-             `rear left wheel`, `rear right wheel`. Right for anything that has to drive, because a script can find the \
-             wheels by name.\n\
-             - `groups` — your own list of part names, for a structure the two predefined schemas do not cover.\n\n\
-             Asking for a car under `Body1` gives you a car-shaped rock. It looks right and nothing can be articulated. \
-             If you only realise afterwards, `geometry op=\"segment\"` cuts an existing mesh into named parts without \
-             generating it again.\n\n\
-             Expect tens of seconds per call. The service is metered and moderated: a rejected prompt and a rate limit \
-             both come back as a failure that says which, so read the hint before retrying.\n\n\
-             `imageAssetId` conditions the generation on a picture — supply it with a prompt or instead of one. `size` \
-             suggests proportions and `maxTriangles` caps the poly count (low values give a faceted, low-poly look). \
-             Results are anchored on arrival, because a multi-part model dropped into the workspace unanchored falls \
-             apart.\n\n\
-             EDIT MODE ONLY, for now. A generated mesh does not survive into a playtest: inside one, its MeshContent and \
-             TextureContent read as empty. `assets op=\"bake\"` does not fix this — the engine refuses to bake the kind \
-             of content generation produces. So generate for building and greyboxing, and do not rely on a generated \
-             mesh being visible in a test or after a reopen until it has been published as a real asset.",
+            include_str!("descriptions/generate.md"),
             generate,
         ),
     ]

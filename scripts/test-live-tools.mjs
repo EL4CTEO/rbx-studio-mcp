@@ -213,6 +213,8 @@ try {
   await ok("geometry: fragment", "geometry", { op: "fragment", path: `${FIXTURE}.F1`, pieces: 4 }, /F1_1/);
   await ok("geometry: sweep", "geometry", { op: "sweep", path: `${FIXTURE}.W1`, to: "120, 60, 0", steps: 4, keep: false, checkAgainst: [] }, /sweep/i);
   await ok("geometry: mirror", "geometry", { op: "mirror", paths: [`${FIXTURE}.A`], axis: "X", copy: true }, /copied/);
+  // The copy keeps the name, and every later check addresses the original by it.
+  await ok("delete: the mirrored copy", "delete", { paths: [`${FIXTURE}.A[2]`] }, /A/);
 
   cleanup.push(() => call("collision", { action: "remove", group: GROUP }));
   await ok("collision: create", "collision", { action: "create", group: GROUP }, /created/);
@@ -286,7 +288,7 @@ try {
     ["execute_luau live: needs confirm", "execute_luau", { source: "return 1", target: "live" }, /NEEDS_CONFIRM/],
     ["script_edit live: needs confirm", "script_edit", { target: "live", path: "ServerScriptService.X", source: "x" }, /NEEDS_CONFIRM/],
     ["datastore live: a write needs confirm", "datastore", { op: "set", target: "live", store: "s", key: "k", value: "1" }, /NEEDS_CONFIRM/],
-    ["assets: publish needs a file", "assets", { op: "publish" }, /BAD_PARAMS/],
+    ["assets: publish without a file takes no target", "assets", { op: "publish", placeId: 1 }, /BAD_PARAMS/],
   ]) await refuses(label, tool, params, expect);
   await ok("inspect: says a path could not be resolved", "inspect", { paths: [GONE] }, /Could not resolve/);
   await ok("script_read: says a path could not be read", "script_read", { paths: [GONE] }, /Could not read/);

@@ -151,10 +151,18 @@ await step("bridge refuses foreign hosts, origins and missing headers", async ()
   assert.equal(identity.server, "roblox-studio-mcp");
 });
 
+await step("answers on both addresses `localhost` can mean", async () => {
+  for (const host of ["127.0.0.1", "[::1]", "localhost"]) {
+    const r = await fetch(`http://${host}:${port}/identity`, { headers: HEADER });
+    assert.equal(r.status, 200, host);
+  }
+});
+
 const calls = [];
+const status = { placeName: "Test Place", placeId: 42, context: "edit", isEdit: true, selection: [] };
 const studio = await fakeStudio(port, { studioId: "studio-a", placeName: "Test Place", placeId: 42 }, async (frame) => {
   calls.push(frame);
-  if (frame.op === "studio.status") return { ok: true, data: { placeName: "Test Place", placeId: 42, context: "edit", isEdit: true, selection: [] } };
+  if (frame.op === "studio.status") return { ok: true, data: status };
   if (frame.op === "discover.tree")
     return { ok: true, data: { items: [{ path: "Workspace", className: "Workspace", childCount: 2 }], total: 1, offset: 0, hiddenServices: 3 } };
   if (frame.op === "script.read")
@@ -182,6 +190,17 @@ await step("plugin errors keep their code and hint", async () => {
   const r = await owner.callTool({ name: "delete", arguments: { paths: ["Workspace"] } });
   assert.equal(r.isError, true);
   assert.equal(textOf(r), "[PROTECTED] Services cannot be deleted.\nPick a child.");
+});
+
+await step("publishing the open place needs a published game and the user's permission", async () => {
+  const publish = (args) => owner.callTool({ name: "assets", arguments: { op: "publish", ...args } });
+  status.universeId = 0;
+  assert.match(textOf(await publish({})), /^\[NOT_PUBLISHED\]/);
+  // No real game has this id, so nobody has allowed anything for it.
+  status.universeId = 7;
+  for (const confirm of [false, true]) assert.match(textOf(await publish({ confirm })), /^\[PERMISSION_OFF\].*allow edit/s);
+  assert.match(textOf(await publish({ universeId: 7 })), /BAD_PARAMS/);
+  assert.ok(!calls.some((c) => c.op === "assets.publish"), "nothing may reach Studio without permission");
 });
 
 await step("clients are announced to the plugin", async () => {

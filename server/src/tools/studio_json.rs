@@ -17,7 +17,8 @@ pub fn objects(payload: &Value) -> Result<Vec<Map<String, Value>>, String> {
     let parsed;
     let value = match payload {
         Value::String(s) => {
-            parsed = serde_json::from_str::<Value>(s.trim()).map_err(|e| format!("not valid JSON: {e}"))?;
+            parsed = serde_json::from_str::<Value>(s.trim())
+                .map_err(|e| format!("not valid JSON: {e}"))?;
             &parsed
         }
         other => other,
@@ -32,7 +33,11 @@ pub fn objects(payload: &Value) -> Result<Vec<Map<String, Value>>, String> {
     }
     list.into_iter()
         .enumerate()
-        .map(|(i, v)| v.as_object().cloned().ok_or_else(|| format!("item {i} is not an object")))
+        .map(|(i, v)| {
+            v.as_object()
+                .cloned()
+                .ok_or_else(|| format!("item {i} is not an object"))
+        })
         .collect()
 }
 
@@ -52,18 +57,28 @@ pub fn split(object: &Map<String, Value>, where_: &str) -> Result<Parts, String>
     let mut parts = Parts::default();
     for (key, value) in object {
         if key == "ClassName" {
-            parts.class_name = Some(value.as_str().ok_or_else(|| format!("{where_}: ClassName must be a string"))?.to_string());
+            parts.class_name = Some(
+                value
+                    .as_str()
+                    .ok_or_else(|| format!("{where_}: ClassName must be a string"))?
+                    .to_string(),
+            );
         } else if key == "Name" {
-            parts.name = Some(scalar_text(value).ok_or_else(|| format!("{where_}: Name must be a string"))?);
+            parts.name =
+                Some(scalar_text(value).ok_or_else(|| format!("{where_}: Name must be a string"))?);
         } else if let Some(attr) = key.strip_prefix('$') {
             if !is_scalar(value) {
-                return Err(format!("{where_}: attribute \"{attr}\" must be a string, number or boolean"));
+                return Err(format!(
+                    "{where_}: attribute \"{attr}\" must be a string, number or boolean"
+                ));
             }
             parts.attributes.insert(attr.to_string(), value.clone());
         } else if let Some(tag) = key.strip_prefix('.') {
             match value {
                 Value::Bool(false) => parts.tags_remove.push(tag.to_string()),
-                Value::String(s) if s.eq_ignore_ascii_case("false") => parts.tags_remove.push(tag.to_string()),
+                Value::String(s) if s.eq_ignore_ascii_case("false") => {
+                    parts.tags_remove.push(tag.to_string())
+                }
                 _ => parts.tags_add.push(tag.to_string()),
             }
         } else {
@@ -91,9 +106,15 @@ fn scalar_text(v: &Value) -> Option<String> {
 }
 
 /// A `create` entry for one object, under `parent`.
-pub fn create_entry(object: &Map<String, Value>, parent: &str, where_: &str) -> Result<Value, String> {
+pub fn create_entry(
+    object: &Map<String, Value>,
+    parent: &str,
+    where_: &str,
+) -> Result<Value, String> {
     let parts = split(object, where_)?;
-    let class = parts.class_name.ok_or_else(|| format!("{where_}: has no ClassName, so there is nothing to create"))?;
+    let class = parts
+        .class_name
+        .ok_or_else(|| format!("{where_}: has no ClassName, so there is nothing to create"))?;
     let mut out = Map::new();
     out.insert("parent".into(), json!(parent));
     out.insert("className".into(), json!(class));
@@ -157,7 +178,9 @@ mod tests {
 
     #[test]
     fn reads_studio_announcement_example() {
-        let payload = json!(r#"{"ClassName":"Part","Anchored":"true","Name":"Renamed","$Speed":1.5,".Interactable":true}"#);
+        let payload = json!(
+            r#"{"ClassName":"Part","Anchored":"true","Name":"Renamed","$Speed":1.5,".Interactable":true}"#
+        );
         let list = objects(&payload).unwrap();
         assert_eq!(list.len(), 1);
         let parts = split(&list[0], "item 0").unwrap();
@@ -190,7 +213,11 @@ mod tests {
     #[test]
     fn create_entry_needs_a_class() {
         let o = objects(&json!({ "Name": "X" })).unwrap();
-        assert!(create_entry(&o[0], "Workspace", "item 0").unwrap_err().contains("ClassName"));
+        assert!(
+            create_entry(&o[0], "Workspace", "item 0")
+                .unwrap_err()
+                .contains("ClassName")
+        );
         let o = objects(&json!({ "ClassName": "Part", "Size": "4, 1, 2", ".A": true })).unwrap();
         let entry = create_entry(&o[0], "Workspace", "item 0").unwrap();
         assert_eq!(entry["parent"], "Workspace");

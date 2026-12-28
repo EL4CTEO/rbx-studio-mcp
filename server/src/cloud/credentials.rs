@@ -52,7 +52,10 @@ pub struct CredentialStatus {
 }
 
 fn env(key: &str) -> Option<String> {
-    std::env::var(key).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+    std::env::var(key)
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 fn nonempty(v: Option<String>) -> Option<String> {
@@ -75,7 +78,8 @@ async fn write_stored(next: &Stored) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = tokio::fs::set_permissions(&*DIRECTORY, std::fs::Permissions::from_mode(0o700)).await;
+        let _ =
+            tokio::fs::set_permissions(&*DIRECTORY, std::fs::Permissions::from_mode(0o700)).await;
         let _ = tokio::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o600)).await;
     }
     tokio::fs::rename(&staging, &*FILE).await
@@ -114,7 +118,13 @@ pub async fn status() -> CredentialStatus {
     let env_key = env("ROBLOX_API_KEY");
     let from_env = env_key.is_some();
     let stored_key = nonempty(stored.api_key);
-    let source = if from_env { Some("environment") } else if stored_key.is_some() { Some("file") } else { None };
+    let source = if from_env {
+        Some("environment")
+    } else if stored_key.is_some() {
+        Some("file")
+    } else {
+        None
+    };
     let api_key = env_key.or(stored_key);
     let (group, user) = if from_env {
         (env("ROBLOX_GROUP_ID"), env("ROBLOX_USER_ID"))
@@ -124,7 +134,13 @@ pub async fn status() -> CredentialStatus {
     CredentialStatus {
         has_key: api_key.is_some(),
         key_hint: api_key.as_ref().map(|k| last_chars(k, 4)),
-        creator_field: if group.is_some() { Some("groupId") } else if user.is_some() { Some("userId") } else { None },
+        creator_field: if group.is_some() {
+            Some("groupId")
+        } else if user.is_some() {
+            Some("userId")
+        } else {
+            None
+        },
         creator_id: group.or(user),
         universe_id: env("ROBLOX_UNIVERSE_ID").or(nonempty(stored.universe_id)),
         place_id: env("ROBLOX_PLACE_ID").or(nonempty(stored.place_id)),
@@ -190,4 +206,3 @@ pub async fn test(api_key: &str) -> (bool, String) {
         _ => (true, "the key works".into()),
     }
 }
-

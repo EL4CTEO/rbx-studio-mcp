@@ -13,11 +13,23 @@ pub type Result<T, E = ToolError> = std::result::Result<T, E>;
 
 impl ToolError {
     pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { code: code.into(), message: message.into(), hint: None }
+        Self {
+            code: code.into(),
+            message: message.into(),
+            hint: None,
+        }
     }
 
-    pub fn hint(code: impl Into<String>, message: impl Into<String>, hint: impl Into<String>) -> Self {
-        Self { code: code.into(), message: message.into(), hint: Some(hint.into()) }
+    pub fn hint(
+        code: impl Into<String>,
+        message: impl Into<String>,
+        hint: impl Into<String>,
+    ) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+            hint: Some(hint.into()),
+        }
     }
 
     pub fn internal(message: impl fmt::Display) -> Self {
@@ -66,7 +78,7 @@ pub fn no_studio() -> ToolError {
         "NO_STUDIO",
         "No Roblox Studio instance is connected to this MCP server.",
         "Open Roblox Studio with the companion plugin installed — it connects \
-         automatically on load. If it asks for permission to reach 127.0.0.1, \
+         automatically on load. If it asks for permission to reach localhost, \
          accept it. Check connection status under the Studio MCP toolbar button, \
          and use the reconnect button in that console if it is disconnected. \
          Then retry.",
@@ -89,7 +101,10 @@ pub fn playtest_moved(id: &str, servers: &[String]) -> ToolError {
         ),
         many => ToolError::hint(
             "PLAYTEST_MOVED",
-            format!("The playtest server \"{id}\" has ended; the test now has these servers: {}.", many.join(", ")),
+            format!(
+                "The playtest server \"{id}\" has ended; the test now has these servers: {}.",
+                many.join(", ")
+            ),
             "A teleport inside the test moves players to another server with a new studioId. Pick the one for \
              the place you mean, or call `list_studios`.",
         ),
@@ -163,9 +178,13 @@ pub fn timeout(op: &str, ms: u64, state: Option<TimeoutState>) -> ToolError {
         if state.delivered {
             "The command reached Studio and Studio did not finish it.".to_string()
         } else {
-            "The command never reached Studio — it was still queued when the deadline passed.".to_string()
+            "The command never reached Studio — it was still queued when the deadline passed."
+                .to_string()
         },
-        format!("Last heard from the plugin {silence}s ago, over {}.", state.transport),
+        format!(
+            "Last heard from the plugin {silence}s ago, over {}.",
+            state.transport
+        ),
         match state.also_in_flight {
             0 => "Nothing else was in flight.".to_string(),
             1 => "1 other call is still outstanding on this session.".to_string(),
@@ -181,7 +200,14 @@ pub fn timeout(op: &str, ms: u64, state: Option<TimeoutState>) -> ToolError {
          starting or stopping a playtest, or the window lost its connection. Call \
          list_studios to see which sessions are live, and address the call at one of them."
     };
-    ToolError::hint("TIMEOUT", format!("Studio did not answer \"{op}\" within {ms}ms. {}", facts.join(" ")), hint)
+    ToolError::hint(
+        "TIMEOUT",
+        format!(
+            "Studio did not answer \"{op}\" within {ms}ms. {}",
+            facts.join(" ")
+        ),
+        hint,
+    )
 }
 
 pub fn disconnected() -> ToolError {
@@ -199,7 +225,10 @@ pub const MAX_TIMER_MS: u64 = (1 << 31) - 1;
 
 /// Rounds up so normalisation never shortens a caller's budget or its padding.
 pub fn normalize_timeout_ms(value: f64, padding_ms: u64) -> Result<u64> {
-    if !value.is_finite() || value <= 0.0 || value.ceil() as u64 > MAX_TIMER_MS.saturating_sub(padding_ms) {
+    if !value.is_finite()
+        || value <= 0.0
+        || value.ceil() as u64 > MAX_TIMER_MS.saturating_sub(padding_ms)
+    {
         return Err(ToolError::new(
             "BAD_TIMEOUT",
             "timeoutMs must be a finite positive number within the timer range.",

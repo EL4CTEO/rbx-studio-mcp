@@ -254,7 +254,7 @@ local function placeholder(): string
 	end
 	return if runtime.chat
 		then "type a command, or ask for something"
-		else "type a command -- `chat on` lets an agent answer"
+		else "type a command \u{2014} \u{201C}chat on\u{201D} lets an agent answer"
 end
 
 --[[

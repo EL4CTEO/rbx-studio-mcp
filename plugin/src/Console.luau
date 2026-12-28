@@ -697,6 +697,8 @@ local DOT_HOVER = 8
 local HOVER_SPACE = 5
 -- Sub-item rows under a grouped row, and how they open and fold.
 local CHILD_HEIGHT = 20
+-- Characters that fit the right column beside a sub-item.
+local CHILD_DETAIL_MAX = 16
 local GROUP_HOLD = 6
 local GROUP_OPEN = TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
 local GROUP_CLOSE = TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
@@ -881,9 +883,10 @@ local function buildRow(record: Record, list: Frame, animate: boolean?, delay: n
 		message = table.concat(lines, "\n")
 	end
 	local escaped = Format.escape(message)
-	local emphasised = record.level == "reply" and record.ms == nil
+	-- An explanation names its parameters in backticks, as a reply does its code.
+	local emphasised = (record.level == "reply" or record.level == "dim") and record.ms == nil
 	if emphasised then
-		escaped = Format.emphasise(escaped, hex(PALETTE.cyan))
+		escaped = Format.emphasise(escaped, hex(PALETTE.cyan), record.level == "dim")
 	end
 	-- What the user typed stands out from what came back.
 	local body = label(if record.turn then Palette.FONT_BOLD else Palette.FONT, 14, PALETTE[textKey(record)])
@@ -892,7 +895,7 @@ local function buildRow(record: Record, list: Frame, animate: boolean?, delay: n
 		-- The emphasis colour lives inside the RichText, so the text is redone.
 		local plain = Format.escape(message)
 		table.insert(paints, function()
-			body.Text = Format.emphasise(plain, hex(PALETTE.cyan))
+			body.Text = Format.emphasise(plain, hex(PALETTE.cyan), record.level == "dim")
 		end)
 	end
 	body.Name = "Body"
@@ -945,7 +948,27 @@ local function buildRow(record: Record, list: Frame, animate: boolean?, delay: n
 	local setOpen: ((boolean) -> ())? = nil
 	local holdOpen = false
 	if children ~= nil and #children > 0 then
-		local count = #children
+		--[[
+			One entry per line drawn. A detail too long for the right column goes
+			under its item in full: cut there, an error read "Request to\u{2026}",
+			which hid the only part that said what was wrong.
+		]]
+		local lines: { { text: string, detail: string?, note: boolean } } = {}
+		for _, child in children do
+			local note = child.detail
+			local short = note == nil or (utf8.len(note) or #note) <= CHILD_DETAIL_MAX
+			table.insert(lines, { text = child.message, detail = if short then note else nil, note = false })
+			if note ~= nil and not short then
+				for _, wrapped in Format.wrap(note, DETAIL_WRAP) do
+					table.insert(lines, { text = wrapped, detail = nil, note = true })
+				end
+			end
+		end
+		local count = #lines
+		local lastItem = count
+		while lines[lastItem].note do
+			lastItem -= 1
+		end
 		local tree = Instance.new("Frame")
 		tree.Name = "Children"
 		tree.BackgroundTransparency = 1
@@ -960,12 +983,12 @@ local function buildRow(record: Record, list: Frame, animate: boolean?, delay: n
 		paint(spine, "BackgroundColor3", "rule")
 		spine.BackgroundTransparency = 0.45
 		spine.Position = UDim2.fromOffset(4, 0)
-		spine.Size = UDim2.fromOffset(1, (count - 1) * CHILD_HEIGHT + CHILD_HEIGHT / 2 + 1)
+		spine.Size = UDim2.fromOffset(1, (lastItem - 1) * CHILD_HEIGHT + CHILD_HEIGHT / 2 + 1)
 		spine.Parent = tree
 
 		local labels: { TextLabel } = {}
 		local newest: { TextLabel } = {}
-		for index, child in children do
+		for index, child in lines do
 			local top = (index - 1) * CHILD_HEIGHT
 			local elbow = Instance.new("Frame")
 			elbow.Name = "Elbow"
@@ -974,6 +997,7 @@ local function buildRow(record: Record, list: Frame, animate: boolean?, delay: n
 			elbow.BackgroundTransparency = 0.45
 			elbow.Position = UDim2.fromOffset(4, top + CHILD_HEIGHT / 2)
 			elbow.Size = UDim2.fromOffset(9, 1)
+			elbow.Visible = not child.note
 			elbow.Parent = tree
 
 			local name = label(Palette.FONT, 13, PALETTE.text)
@@ -981,11 +1005,11 @@ local function buildRow(record: Record, list: Frame, animate: boolean?, delay: n
 			name.TextTruncate = Enum.TextTruncate.AtEnd
 			name.Position = UDim2.fromOffset(18, top)
 			name.Size = UDim2.new(1, -(18 + (if child.detail then 110 else 0)), 0, CHILD_HEIGHT)
-			name.Text = child.message
+			name.Text = child.text
 			name.Parent = tree
-			paint(name, "TextColor3", "text")
+			paint(name, "TextColor3", if child.note then "dim" else "text")
 			table.insert(labels, name)
-			if index == count then
+			if index >= lastItem then
 				table.insert(newest, name)
 			end
 
@@ -1016,7 +1040,7 @@ local function buildRow(record: Record, list: Frame, animate: boolean?, delay: n
 			hint.AnchorPoint = Vector2.new(1, 0)
 			hint.Position = UDim2.new(1, 0, 0, 0)
 			hint.Size = UDim2.fromOffset(RIGHT_WIDTH - 6, LINE)
-			hint.Text = string.format("+%d", count)
+			hint.Text = string.format("+%d", #children)
 			hint.Parent = row
 			paint(hint, "TextColor3", "dim")
 			more = hint
@@ -1494,13 +1518,16 @@ function Console.log(level: Level, message: string, detail: string?, ms: number?
 		end
 		if step then
 			local steps = group.children or {}
-			table.insert(steps, {
+			local item: Child = {
 				message = Format.flatten(if level == "error" then "\u{2715} " .. message else message),
 				detail = if detail ~= nil
 					then Format.flatten(detail)
 					elseif ms ~= nil then Console.durationText(ms)
 					else nil,
-			})
+			}
+			if kind ~= "connect" or not Format.foldRetry(steps, item) then
+				table.insert(steps, item)
+			end
 			group.children = steps
 			group.grown = true
 			group.rendered = nil
@@ -1889,7 +1916,7 @@ function Console.recordCall(ok: boolean, milliseconds: number)
 		Console.log(
 			"dim",
 			string.format(
-				"agent idle -- %d call%s, typical %s",
+				"agent idle \u{2014} %d call%s, typical %s",
 				state.calls,
 				if state.calls == 1 then "" else "s",
 				typicalText()
@@ -1941,11 +1968,13 @@ end
 function Console.setClients(count: number, list: { Client }?)
 	local previous = state.clients
 	local known = state.clientsKnown
-	state.clients = count
-	state.clientsKnown = true
 	if list ~= nil then
 		state.clientList = list
+		-- An empty list beside a count is a server too old to name anyone.
+		count = if #list > 0 then #Format.programs(state.clientList) else count
 	end
+	state.clients = count
+	state.clientsKnown = true
 
 	--[[
 		An agent joining gets the same flourish as a session landing.
@@ -1993,9 +2022,8 @@ function Console.setClients(count: number, list: { Client }?)
 			than only in a panel the reader has to know to hover.
 		]]
 		local items: { Child } = {}
-		for _, client in state.clientList do
-			local name = if client.name ~= "" then client.name else "unknown"
-			table.insert(items, { message = name .. (if client.version ~= "" then " " .. client.version else "") })
+		for _, program in Format.programs(state.clientList) do
+			table.insert(items, { message = program.name .. (if program.version ~= "" then " " .. program.version else "") })
 		end
 		if #items > 0 then
 			Console.logGroup("info", string.format("%d MCP clients connected", count), items)
@@ -2119,18 +2147,22 @@ function Console.reportClients()
 	end
 	local now = os.time()
 	local items: { Child } = {}
-	for _, client in list do
-		local name = if client.name ~= "" then client.name else "unknown"
+	local roster = Format.programs(state.clientList)
+	for _, client in roster do
 		local version = if client.version ~= "" then " " .. client.version else ""
 		-- Seconds since the epoch on both sides, so this is a real elapsed time
 		-- and not a guess: the bridge and Studio are the same machine.
 		local since = math.max(0, now - math.floor(client.connectedAt / 1000))
 		table.insert(items, {
-			message = name .. version,
-			detail = string.format("pid %d \u{00B7} %s", client.pid, Console.humanDuration(since)),
+			message = client.name .. version,
+			detail = string.format(
+				"%s \u{00B7} %s",
+				if client.sessions > 1 then string.format("%d chats", client.sessions) else string.format("pid %d", client.pid),
+				Console.humanDuration(since)
+			),
 		})
 	end
-	Console.logGroup("info", string.format("%d MCP client%s on this bridge", #list, if #list == 1 then "" else "s"), items)
+	Console.logGroup("info", string.format("%d MCP client%s on this bridge", #roster, if #roster == 1 then "" else "s"), items)
 end
 
 --[[
@@ -2513,6 +2545,8 @@ function Console.mount(parent: Instance, handlers: Handlers)
 	root.Size = UDim2.fromScale(1, 1)
 	themed(root, "BackgroundColor3", "background")
 	root.BorderSizePixel = 0
+	-- Under the backdrop, which is itself under everything else.
+	root.ZIndex = -10
 	root.Parent = parent
 
 	-- Navy field: lighter at the top left, deep at the bottom right.

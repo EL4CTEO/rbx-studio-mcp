@@ -28,7 +28,12 @@ pub const GROUPS: &[Group] = &[
     Group {
         id: "read",
         label: "look at the game: settings, servers, analytics, events",
-        scopes: &["universe:read", "universe.place.instance:read", "universe.analytics:", "universe.event:read"],
+        scopes: &[
+            "universe:read",
+            "universe.place.instance:read",
+            "universe.analytics:",
+            "universe.event:read",
+        ],
         on_by_default: true,
     },
     Group {
@@ -40,7 +45,11 @@ pub const GROUPS: &[Group] = &[
     Group {
         id: "data",
         label: "access data stores, ordered data stores and live hash maps",
-        scopes: &["universe-datastores.", "universe.ordered-data-store.", "memory-store.hash-map:read"],
+        scopes: &[
+            "universe-datastores.",
+            "universe.ordered-data-store.",
+            "memory-store.hash-map:read",
+        ],
         on_by_default: false,
     },
     Group {
@@ -85,7 +94,10 @@ pub fn group_of(scope: &str) -> &'static Group {
 
 async fn read_all() -> Map<String, Value> {
     match tokio::fs::read(&*FILE).await {
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default(),
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default(),
         Err(_) => Map::new(),
     }
 }
@@ -106,13 +118,22 @@ pub async fn list(universe: &str) -> Vec<(&'static Group, bool)> {
     let game = all.get(universe);
     GROUPS
         .iter()
-        .map(|g| (g, game.and_then(|m| m.get(g.id)).and_then(Value::as_bool).unwrap_or(g.on_by_default)))
+        .map(|g| {
+            (
+                g,
+                game.and_then(|m| m.get(g.id))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(g.on_by_default),
+            )
+        })
         .collect()
 }
 
 pub async fn set(universe: &str, group: &Group, on: bool) -> std::io::Result<()> {
     let mut all = read_all().await;
-    let game = all.entry(universe.to_string()).or_insert_with(|| Value::Object(Map::new()));
+    let game = all
+        .entry(universe.to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
     if let Some(map) = game.as_object_mut() {
         map.insert(group.id.into(), Value::Bool(on));
     }
@@ -147,7 +168,10 @@ pub async fn check(scope: &str, universe: Option<&str>) -> Result<()> {
         }
         return Err(ToolError::hint(
             "PERMISSION_OFF",
-            format!("This needs the `{}` permission, and it is not known which game it is for.", group.id),
+            format!(
+                "This needs the `{}` permission, and it is not known which game it is for.",
+                group.id
+            ),
             "Permissions are set per game. Ask the user to run `cloud universe <id>` in the Studio panel, \
              then `allow <group>` there to turn it on for that game.",
         ));
@@ -157,7 +181,10 @@ pub async fn check(scope: &str, universe: Option<&str>) -> Result<()> {
     }
     Err(ToolError::hint(
         "PERMISSION_OFF",
-        format!("The user has not allowed `{}` for this game (universe {universe}): {}.", group.id, group.label),
+        format!(
+            "The user has not allowed `{}` for this game (universe {universe}): {}.",
+            group.id, group.label
+        ),
         format!(
             "Only the user can turn it on: ask them to type `allow {}` in the Studio panel. Do not try to \
              reach the same result another way, such as through execute_luau.",
@@ -197,9 +224,18 @@ mod tests {
 
     #[test]
     fn universe_comes_from_the_path_first() {
-        assert_eq!(universe_in("/cloud/v2/universes/123/places/4", &[], Some("9")).as_deref(), Some("123"));
-        assert_eq!(universe_in("/datastores/v1/universes/77/standard-datastores", &[], None).as_deref(), Some("77"));
-        assert_eq!(universe_in("/assets/v1/assets", &[], Some("9")).as_deref(), Some("9"));
+        assert_eq!(
+            universe_in("/cloud/v2/universes/123/places/4", &[], Some("9")).as_deref(),
+            Some("123")
+        );
+        assert_eq!(
+            universe_in("/datastores/v1/universes/77/standard-datastores", &[], None).as_deref(),
+            Some("77")
+        );
+        assert_eq!(
+            universe_in("/assets/v1/assets", &[], Some("9")).as_deref(),
+            Some("9")
+        );
         assert_eq!(universe_in("/assets/v1/assets", &[], None), None);
     }
 }
